@@ -1,0 +1,729 @@
+#!/usr/bin/env python3
+"""
+vgc_agg v2 — Agrégateur de données VGC / Pokémon Champions.
+
+Sources :
+  * Limitless (play.limitlesstcg.com/api) : tournois en ligne avec open team lists
+    -> sets complets (objets, talents, natures, attaques) + appariements.
+  * Pokémon Showdown (replay.pokemonshowdown.com) : replays classés publics
+    -> 6 Pokémon de chaque équipe (team preview), vainqueur, rating,
+       attaques/objets/talents révélés, et sets complets quand l'open team sheet est accepté.
+
+Stockage SQLite, rapport HTML interactif (recherche multi-Pokémon + attaques + objets,
+coéquipiers, sets, et "contre quoi ta sélection perd").
+
+    python vgc_agg.py sync             # Limitless + Showdown
+    python vgc_agg.py report           # crée report.html
+
+Aucune dépendance externe (Python 3.9+).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+LIMITLESS_URL = os.environ.get("LIMITLESS_BASE_URL", "https://play.limitlesstcg.com/api").rstrip("/")
+SHOWDOWN_URL = os.environ.get("SHOWDOWN_REPLAY_URL", "https://replay.pokemonshowdown.com").rstrip("/")
+SILPH_URL = os.environ.get("SILPH_URL", "https://silph-scope.com/api").rstrip("/")
+SD_DATA_URL = os.environ.get("SD_DATA_URL", "https://play.pokemonshowdown.com/data").rstrip("/")
+API_KEY = os.environ.get("LIMITLESS_API_KEY")  # optionnel
+DEFAULT_SD_REGS = ["mc", "md"]  # régulations suivies sur Showdown (M-C et M-D)
+
+
+def sd_candidates(regs):
+    """Showdown peut nommer le format avec l'année 2026 ou 2027 : on essaie les deux, en Bo1 et Bo3."""
+    return [f"gen9championsvgc{y}reg{r.lower().replace('-', '')}{b}" for r in regs for y in (2026, 2027) for b in ("", "bo3")]
+log = logging.getLogger("vgc")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tournaments (
+    id TEXT PRIMARY KEY, name TEXT, date TEXT, format TEXT, players INTEGER, organizer_id INTEGER,
+    has_teams INTEGER NOT NULL DEFAULT 0, fetched_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entries (
+    tournament_id TEXT NOT NULL, player TEXT NOT NULL,
+    placing INTEGER, wins INTEGER, losses INTEGER, ties INTEGER, dropped INTEGER,
+    PRIMARY KEY (tournament_id, player)
+);
+CREATE TABLE IF NOT EXISTS team_members (
+    tournament_id TEXT NOT NULL, player TEXT NOT NULL, slot INTEGER NOT NULL,
+    species_id TEXT NOT NULL, species TEXT, item TEXT, ability TEXT, nature TEXT, tera TEXT, moves TEXT,
+    PRIMARY KEY (tournament_id, player, slot)
+);
+CREATE TABLE IF NOT EXISTS matches (
+    tournament_id TEXT NOT NULL, phase INTEGER, round INTEGER, player1 TEXT, player2 TEXT, winner TEXT
+);
+CREATE TABLE IF NOT EXISTS replays (
+    id TEXT PRIMARY KEY, format TEXT NOT NULL, uploadtime INTEGER NOT NULL, rating INTEGER,
+    winner INTEGER  -- 1 ou 2, 0 = égalité, NULL = inconnu
+);
+CREATE TABLE IF NOT EXISTS replay_teams (
+    replay_id TEXT NOT NULL, side INTEGER NOT NULL, slot INTEGER NOT NULL,
+    species_id TEXT NOT NULL, species TEXT, item TEXT, ability TEXT, nature TEXT, moves TEXT,
+    full INTEGER NOT NULL DEFAULT 0, brought INTEGER NOT NULL DEFAULT 0, lead INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (replay_id, side, slot)
+);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, fetched_at TEXT NOT NULL, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS silph_snapshots (day TEXT NOT NULL, format TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (day, format));
+CREATE INDEX IF NOT EXISTS idx_t_date ON tournaments(date);
+CREATE INDEX IF NOT EXISTS idx_m_t ON matches(tournament_id);
+CREATE INDEX IF NOT EXISTS idx_r_fmt ON replays(format, uploadtime);
+"""
+
+
+# --------------------------------------------------------------------------- utils
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def parse_date(s):
+    if not s:
+        return None
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def toid(s) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def species_key(name) -> str:
+    """'Floette-Eternal' / 'floette-eternal' / 'Charizard-Mega-Y' -> 'floette-eternal' / 'charizard'."""
+    s = str(name or "").strip()
+    s = re.sub(r"-\*$", "", s)
+    s = re.sub(r"-mega(-[xyz])?$", "", s, flags=re.I)
+    s = s.lower().replace(" ", "-")
+    return re.sub(r"[^a-z0-9-]", "", s)
+
+
+def decamel(s: str) -> str:
+    """'KowtowCleave' -> 'Kowtow Cleave' (noms compactés des open team sheets Showdown)."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", s or "").strip()
+
+
+def sd_format_label(fmt: str) -> str:
+    m = re.search(r"reg([a-z])([a-z])(?:bo3)?$", fmt or "")
+    return f"{m.group(1).upper()}-{m.group(2).upper()}" if m else fmt
+
+
+def connect(path: str) -> sqlite3.Connection:
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.executescript(SCHEMA)
+    return con
+
+
+# --------------------------------------------------------------------------- HTTP
+class Api:
+    """Client HTTP minimal : délai de politesse, retries avec backoff, timeouts."""
+
+    def __init__(self, base: str, delay: float = 0.5, retries: int = 5, timeout: int = 30, headers=None):
+        self.base, self.delay, self.retries, self.timeout = base, delay, retries, timeout
+        self.headers = {"User-Agent": "vgc-agg/2.0 (personal stats project)", "Accept": "application/json"}
+        self.headers.update(headers or {})
+        self._last = 0.0
+
+    def get(self, path: str, params: dict | None = None):
+        url = self.base + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        for attempt in range(self.retries):
+            wait = self.delay - (time.monotonic() - self._last)
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=self.headers), timeout=self.timeout) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    return None
+                if e.code in (429, 500, 502, 503, 504):
+                    backoff = float(e.headers.get("Retry-After") or 2 ** (attempt + 1))
+                    log.warning("HTTP %s sur %s, nouvel essai dans %.0fs", e.code, path, backoff)
+                    time.sleep(backoff)
+                    continue
+                raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as e:
+                backoff = 2 ** (attempt + 1)
+                log.warning("Erreur réseau (%s) sur %s, nouvel essai dans %ss", e, path, backoff)
+                time.sleep(backoff)
+        raise RuntimeError(f"Échec après {self.retries} essais : {url}")
+
+
+# --------------------------------------------------------------------------- Limitless
+def _team_list(decklist):
+    if isinstance(decklist, list):
+        return [p for p in decklist if isinstance(p, dict) and (p.get("id") or p.get("name"))]
+    if isinstance(decklist, dict):
+        for key in ("pokemon", "team"):
+            if isinstance(decklist.get(key), list):
+                return _team_list(decklist[key])
+    return []
+
+
+def store_tournament(con, t: dict, standings: list, pairings: list | None):
+    tid = t["id"]
+    with con:
+        for table in ("entries", "team_members", "matches"):
+            con.execute(f"DELETE FROM {table} WHERE tournament_id = ?", (tid,))
+        has_teams = 0
+        for s in standings or []:
+            player = s.get("player")
+            if not player:
+                continue
+            rec = s.get("record") or {}
+            con.execute("INSERT OR REPLACE INTO entries VALUES (?,?,?,?,?,?,?)",
+                        (tid, player, s.get("placing"), rec.get("wins", 0), rec.get("losses", 0),
+                         rec.get("ties", 0), s.get("drop")))
+            team = _team_list(s.get("decklist"))
+            has_teams |= bool(team)
+            for slot, p in enumerate(team):
+                con.execute("INSERT OR REPLACE INTO team_members VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (tid, player, slot, species_key(p.get("id") or p.get("name")), p.get("name"),
+                             p.get("item"), p.get("ability"), p.get("nature"), p.get("tera"),
+                             json.dumps(p.get("attacks") or [])))
+        for m in pairings or []:
+            w = m.get("winner")
+            con.execute("INSERT INTO matches VALUES (?,?,?,?,?,?)",
+                        (tid, m.get("phase"), m.get("round"), m.get("player1"), m.get("player2"),
+                         w if isinstance(w, str) else None))
+        con.execute("INSERT OR REPLACE INTO tournaments VALUES (?,?,?,?,?,?,?,?)",
+                    (tid, t.get("name"), t.get("date"), t.get("format"), t.get("players"),
+                     t.get("organizerId"), int(has_teams), utcnow().isoformat()))
+    return has_teams
+
+
+def sync_limitless(con, days, min_players, formats, refresh_days, page_size, max_pages, api: Api):
+    now = utcnow()
+    cutoff, settle = now - timedelta(days=days), now - timedelta(days=refresh_days)
+    done = {r["id"]: parse_date(r["date"]) for r in con.execute("SELECT id, date FROM tournaments")}
+    new = updated = skipped = 0
+    for page in range(1, max_pages + 1):
+        batch = api.get("/tournaments", {"game": "VGC", "limit": page_size, "page": page})
+        if not batch:
+            break
+        in_window = 0
+        for t in batch:
+            d = parse_date(t.get("date"))
+            if d is None or d < cutoff:
+                continue
+            in_window += 1
+            if d > now:
+                continue
+            if (t.get("players") or 0) < min_players or (formats and t.get("format") not in formats):
+                skipped += 1
+                continue
+            if t["id"] in done and done[t["id"]] and done[t["id"]] < settle:
+                continue
+            try:
+                standings = api.get(f"/tournaments/{t['id']}/standings") or []
+                has_teams = any(_team_list(s.get("decklist")) for s in standings)
+                pairings = api.get(f"/tournaments/{t['id']}/pairings") if has_teams else None
+                store_tournament(con, t, standings, pairings)
+            except Exception as e:
+                log.error("Tournoi %s ignoré : %s", t.get("id"), e)
+                continue
+            updated += t["id"] in done
+            new += t["id"] not in done
+            log.info("[Limitless] %s %s | %s | %s joueurs | équipes: %s", "MAJ" if t["id"] in done else "NEW",
+                     (t.get("date") or "")[:10], t.get("name"), t.get("players"), "oui" if has_teams else "non")
+            done[t["id"]] = d
+        if in_window == 0:
+            break
+    log.info("[Limitless] terminé : %d nouveaux, %d mis à jour, %d ignorés (taille/format).", new, updated, skipped)
+
+
+# --------------------------------------------------------------------------- Showdown
+_IDENT = re.compile(r"(p[12])[a-d]?: (.+)")
+_FROM_OF = re.compile(r"\[from\] (item|ability): ([^|]+)(?:\|\[of\] (p[12][a-d]?: [^|]+))?")
+
+
+def parse_showteam(packed: str) -> list[dict]:
+    sets = []
+    for chunk in (packed or "").split("]"):
+        f = chunk.split("|")
+        if len(f) < 6:
+            continue
+        sets.append({"species": f[1] or f[0], "item": decamel(f[2]) or None, "ability": decamel(f[3]) or None,
+                     "moves": [decamel(m) for m in f[4].split(",") if m], "nature": f[5] or None})
+    return sets
+
+
+def parse_replay(rep: dict) -> dict | None:
+    """Extrait les 2 équipes d'un replay Showdown (team preview + infos révélées)."""
+    lines = (rep.get("log") or "").split("\n")
+    players, preview = {}, {"p1": [], "p2": []}
+    nick: dict[tuple, str] = {}
+    info = {"p1": {}, "p2": {}}
+    order = {"p1": [], "p2": []}
+    leads = {"p1": [], "p2": []}
+    showteam: dict[str, list] = {}
+    started, winner_name, tie = False, None, False
+
+    def mon(side, key):
+        return info[side].setdefault(key, {"moves": [], "item": None, "ability": None})
+
+    def who(s):
+        m = _IDENT.match((s or "").strip())
+        if not m:
+            return None
+        key = nick.get((m.group(1), m.group(2)))
+        return (m.group(1), key) if key else None
+
+    for line in lines:
+        p = line.split("|")
+        if len(p) < 3:
+            if len(p) == 2 and p[1] == "tie":
+                tie = True
+            continue
+        cmd = p[1]
+        if cmd == "player" and len(p) > 3 and p[3]:
+            players[p[2]] = p[3]
+        elif cmd == "poke" and p[2] in preview:
+            preview[p[2]].append(p[3].split(",")[0])
+        elif cmd in ("switch", "drag", "replace", "detailschange") and len(p) > 3:
+            m = _IDENT.match(p[2])
+            if m:
+                side, key = m.group(1), species_key(p[3].split(",")[0])
+                nick[(side, m.group(2))] = key
+                if key not in order[side]:
+                    order[side].append(key)
+                if cmd == "switch" and not started and key not in leads[side]:
+                    leads[side].append(key)
+        elif cmd == "turn":
+            started = True
+        elif cmd == "move" and len(p) > 3:
+            w = who(p[2])
+            if w and "[from]" not in p[3]:
+                mv = mon(*w)["moves"]
+                if p[3] not in mv and p[3] != "Struggle":
+                    mv.append(p[3])
+        elif cmd == "-mega" and len(p) > 4:
+            w = who(p[2])
+            if w and p[4]:
+                mon(*w)["item"] = p[4]
+        elif cmd in ("-enditem", "-item") and len(p) > 3:
+            w = who(p[2])
+            if w and "[from] move:" not in line and not (cmd == "-item" and "[from]" in line and "Frisk" not in line):
+                mon(*w)["item"] = p[3]
+        elif cmd == "-ability" and len(p) > 3:
+            w = who(p[2])
+            if w and "[from]" not in line:
+                mon(*w)["ability"] = p[3]
+        elif cmd == "showteam":
+            showteam[p[2]] = parse_showteam("|".join(p[3:]))
+        elif cmd == "win":
+            winner_name = p[2]
+        if cmd not in ("-item", "-enditem", "-ability") and "[from] " in line:
+            m = _FROM_OF.search(line)
+            if m:
+                w = who(m.group(3)) if m.group(3) else who(p[2])
+                if w:
+                    mon(*w)[m.group(1)] = m.group(2).strip()
+
+    teams = {}
+    for side in ("p1", "p2"):
+        species = [species_key(s) for s in preview[side]] or order[side]
+        if not species:
+            return None
+        names = {species_key(s): s for s in preview[side]}
+        full_sets = {toid(s["species"]): s for s in showteam.get(side, [])}
+        mons = []
+        for key in dict.fromkeys(species):  # dédoublonne en gardant l'ordre
+            fs = full_sets.get(toid(key))
+            seen = info[side].get(key, {})
+            mons.append({
+                "id": key, "name": names.get(key) or key,
+                "item": (fs or {}).get("item") or seen.get("item"),
+                "ability": (fs or {}).get("ability") or seen.get("ability"),
+                "nature": (fs or {}).get("nature"),
+                "moves": (fs or {}).get("moves") or seen.get("moves") or [],
+                "full": int(bool(fs)), "brought": int(key in order[side]), "lead": int(key in leads[side]),
+            })
+        teams[side] = mons
+    if tie:
+        winner = 0
+    elif winner_name and winner_name == players.get("p1"):
+        winner = 1
+    elif winner_name and winner_name == players.get("p2"):
+        winner = 2
+    else:
+        winner = None
+    return {"teams": teams, "winner": winner}
+
+
+def store_replay(con, meta: dict, parsed: dict):
+    with con:
+        con.execute("DELETE FROM replay_teams WHERE replay_id = ?", (meta["id"],))
+        con.execute("INSERT OR REPLACE INTO replays VALUES (?,?,?,?,?)",
+                    (meta["id"], meta["format"], meta["uploadtime"], meta.get("rating"), parsed["winner"]))
+        for si, side in enumerate(("p1", "p2"), 1):
+            for slot, m in enumerate(parsed["teams"][side]):
+                con.execute("INSERT INTO replay_teams VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (meta["id"], si, slot, m["id"], m["name"], m["item"], m["ability"], m["nature"],
+                             json.dumps(m["moves"]), m["full"], m["brought"], m["lead"]))
+
+
+def sync_showdown(con, formats, days, min_rating, max_replays, api: Api):
+    cutoff = (utcnow() - timedelta(days=days)).timestamp()
+    bot = re.compile(r"bot", re.I)
+    for fmt in formats:
+        known = {r[0] for r in con.execute("SELECT id FROM replays WHERE format = ?", (fmt,))}
+        row = con.execute("SELECT MIN(uploadtime), MAX(uploadtime) FROM replays WHERE format = ?", (fmt,)).fetchone()
+        oldest, newest = row[0], row[1]
+        added = 0
+        # phase 1 : nouveautés (jusqu'au plus récent déjà stocké) ; phase 2 : rattrapage vers le passé
+        for phase, start, stop_at in (("nouveaux", None, newest), ("historique", oldest, None)):
+            before = start
+            while added < max_replays:
+                params = {"format": fmt}
+                if before:
+                    params["before"] = before
+                page = api.get("/search.json", params) or []
+                if not page:
+                    break
+                batch, stop = page[:50], False
+                for r in batch:
+                    ut = r.get("uploadtime") or 0
+                    if ut < cutoff or (stop_at and ut <= stop_at):
+                        stop = True
+                        break
+                    if (r.get("private") or r.get("password") or r["id"] in known
+                            or (r.get("rating") or 0) < min_rating
+                            or any(bot.search(pl or "") for pl in r.get("players") or [])):
+                        continue
+                    try:
+                        rep = api.get(f"/{r['id']}.json")
+                        parsed = parse_replay(rep) if rep else None
+                    except Exception as e:
+                        log.error("Replay %s ignoré : %s", r["id"], e)
+                        continue
+                    if parsed:
+                        store_replay(con, {"id": r["id"], "format": fmt, "uploadtime": ut, "rating": r.get("rating")}, parsed)
+                        known.add(r["id"])
+                        added += 1
+                        if added % 100 == 0:
+                            log.info("[Showdown] %s : %d replays ajoutés…", fmt, added)
+                    if added >= max_replays:
+                        break
+                if stop or len(page) <= 50:
+                    break
+                nxt = min(r.get("uploadtime") or 0 for r in batch)
+                if before and nxt >= before:  # pagination qui n'avance plus : on arrête proprement
+                    log.warning("[Showdown] pagination bloquée sur %s, arrêt.", fmt)
+                    break
+                before = nxt
+            if phase == "nouveaux" and oldest is None:
+                break  # première synchro : la phase 1 a déjà tout parcouru
+        if added or known:
+            log.info("[Showdown] %s : %d replays ajoutés (rating ≥ %d).", fmt, added, min_rating)
+        else:
+            log.debug("[Showdown] %s : aucun replay (format inexistant ou encore vide).", fmt)
+
+
+# --------------------------------------------------------------------------- Silph Scope (ladder in-game) + Pokédex
+def kv_get(con, key):
+    r = con.execute("SELECT fetched_at, value FROM kv WHERE key = ?", (key,)).fetchone()
+    return (parse_date(r[0]), json.loads(r[1])) if r else (None, None)
+
+
+def kv_put(con, key, value):
+    with con:
+        con.execute("INSERT OR REPLACE INTO kv VALUES (?,?,?)", (key, utcnow().isoformat(), json.dumps(value)))
+
+
+def _stale(con, key, days):
+    at, _ = kv_get(con, key)
+    return at is None or at < utcnow() - timedelta(days=days)
+
+
+def sync_silph(con, api: Api):
+    """Stats du ladder classé in-game (Silph Scope) : 1 snapshot par jour, + attaques/objets (hebdo)."""
+    try:
+        d = api.get("/dexindex", {"format": "double"})
+        if d and d.get("mons"):
+            day = utcnow().strftime("%Y-%m-%d")
+            with con:
+                con.execute("INSERT OR REPLACE INTO silph_snapshots VALUES (?,?,?)", (day, "double", json.dumps(d)))
+            kv_put(con, "silph_dexindex_double", d)
+            log.info("[Silph] ladder in-game Doubles : %d Pokémon (snapshot du %s)", len(d["mons"]), day)
+        for key, path in (("silph_moves", "/moves"), ("silph_items", "/items")):
+            if _stale(con, key, 7):
+                v = api.get(path)
+                if v:
+                    kv_put(con, key, v)
+    except Exception as e:  # source optionnelle : ne bloque jamais la synchro
+        log.warning("[Silph] indisponible (%s) — on garde les dernières données.", e)
+
+
+def sync_pokedex(con, api: Api):
+    if not _stale(con, "sd_pokedex", 7):
+        return
+    try:
+        dex = api.get("/pokedex.json")
+        if dex:
+            slim = {k: {"num": v.get("num"), "name": v.get("name"), "types": v.get("types"),
+                        "bs": [v.get("baseStats", {}).get(s) for s in ("hp", "atk", "def", "spa", "spd", "spe")]}
+                    for k, v in dex.items() if isinstance(v, dict) and (v.get("num") or 0) > 0}
+            kv_put(con, "sd_pokedex", slim)
+            log.info("[Pokédex] %d espèces (types, stats de base).", len(slim))
+    except Exception as e:
+        log.warning("[Pokédex] indisponible (%s).", e)
+
+
+# Formes Silph (nom, form) -> clé espèce style Showdown
+SILPH_FORMS = {
+    ("Indeedee", 1): "indeedee-f", ("Meowstic", 1): "meowstic-f", ("Basculegion", 1): "basculegion-f",
+    ("Floette", 5): "floette-eternal", ("Arcanine", 1): "arcanine-hisui", ("Typhlosion", 1): "typhlosion-hisui",
+    ("Samurott", 1): "samurott-hisui", ("Decidueye", 1): "decidueye-hisui", ("Goodra", 1): "goodra-hisui",
+    ("Zoroark", 1): "zoroark-hisui", ("Avalugg", 1): "avalugg-hisui", ("Ninetales", 1): "ninetales-alola",
+    ("Raichu", 1): "raichu-alola", ("Persian", 1): "persian-alola", ("Slowking", 1): "slowking-galar",
+    ("Slowbro", 2): "slowbro-galar", ("Stunfisk", 1): "stunfisk-galar", ("Lycanroc", 1): "lycanroc-midnight",
+    ("Lycanroc", 2): "lycanroc-dusk", ("Toxtricity", 1): "toxtricity-low-key", ("Maushold", 1): "maushold-four",
+    ("Rotom", 1): "rotom-heat", ("Rotom", 2): "rotom-wash", ("Rotom", 3): "rotom-frost", ("Rotom", 4): "rotom-fan",
+    ("Rotom", 5): "rotom-mow", ("Tauros", 1): "tauros-paldea-combat", ("Tauros", 2): "tauros-paldea-blaze",
+    ("Tauros", 3): "tauros-paldea-aqua", ("Gourgeist", 1): "gourgeist-small", ("Gourgeist", 2): "gourgeist-large",
+    ("Gourgeist", 3): "gourgeist-super",
+}
+
+
+def silph_key(m, by_num) -> str:
+    k = SILPH_FORMS.get((m.get("name"), m.get("form")))
+    if k:
+        return k
+    if not m.get("form"):
+        return species_key(m.get("name"))
+    cands = by_num.get(m.get("dex"), [])
+    for exact in (True, False):  # même types + stats, puis mêmes types
+        for name, types, bs in cands:
+            if types == m.get("types") and (not exact or bs == m.get("base_stats")):
+                return species_key(name)
+    return species_key(m.get("name"))  # formes cosmétiques (Vivillon, Squawkabilly…)
+
+
+# --------------------------------------------------------------------------- rapport
+class Dict:
+    """Interne des chaînes -> index, avec un nom d'affichage propre."""
+
+    def __init__(self, keyfn=toid):
+        self.keyfn, self.idx, self.names, self.nice = keyfn, {}, [], []
+
+    def add(self, name, nice=True, key=None):
+        if not name:
+            return -1
+        k = key or self.keyfn(name)
+        if not k:
+            return -1
+        if k not in self.idx:
+            self.idx[k] = len(self.names)
+            self.names.append(name if nice else decamel(name))
+            self.nice.append(nice)
+        elif nice and not self.nice[self.idx[k]]:
+            self.names[self.idx[k]], self.nice[self.idx[k]] = name, True
+        return self.idx[k]
+
+
+def build_payload(con, days: int) -> dict:
+    since = utcnow() - timedelta(days=days)
+    SP, MV, IT, AB, NA, FM = Dict(species_key), Dict(), Dict(), Dict(), Dict(), Dict(lambda s: s)
+    sp_keys: list[str] = []
+    events, teams, games = [], [], []
+    day = lambda d: int(d.timestamp() // 86400)
+
+    def sp_idx(key, name, sd_name=False):
+        i = SP.add(name, nice=sd_name, key=key)  # nom Showdown prioritaire (export compatible)
+        if i == len(sp_keys):
+            sp_keys.append(key)
+        return i
+
+    def mons_row(rows, full_default):
+        out = []
+        for m in rows:
+            mvs = json.loads(m["moves"] or "[]")
+            out.append([sp_idx(species_key(m["species_id"]), m["species"] or m["species_id"], sd_name=full_default is None),
+                        IT.add(m["item"]), AB.add(m["ability"]), NA.add(m["nature"]),
+                        [MV.add(x) for x in mvs if x],
+                        1 if full_default == 1 else int(m["full"]),
+                        # Showdown : bit 1 = lead, bit 2 = amené au combat (inconnu pour les tournois)
+                        0 if full_default == 1 else int(m["lead"]) | (int(m["brought"]) << 1)])
+        return out
+
+    # Limitless
+    tours = list(con.execute("SELECT * FROM tournaments WHERE has_teams = 1 AND date >= ? ORDER BY date",
+                             (since.isoformat()[:19],)))
+    for t in tours:
+        d = parse_date(t["date"]) or since
+        ev = len(events)
+        events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(t["format"])])
+        members = defaultdict(list)
+        for m in con.execute("SELECT * FROM team_members WHERE tournament_id = ? ORDER BY slot", (t["id"],)):
+            members[m["player"]].append(m)
+        pos = {}
+        for e in con.execute("SELECT player, placing FROM entries WHERE tournament_id = ?", (t["id"],)):
+            if members.get(e["player"]):
+                pos[e["player"]] = len(teams)
+                teams.append([0, ev, day(d), e["placing"] or 0, FM.add(t["format"]), mons_row(members[e["player"]], 1)])
+        for g in con.execute("SELECT player1, player2, winner FROM matches WHERE tournament_id = ? AND winner IS NOT NULL",
+                             (t["id"],)):
+            a, b = pos.get(g["player1"]), pos.get(g["player2"])
+            if a is not None and b is not None and g["winner"] in (g["player1"], g["player2"]):
+                games.append([a, b, 0 if g["winner"] == g["player1"] else 1])
+
+    # Showdown
+    reps = list(con.execute("SELECT * FROM replays WHERE uploadtime >= ? ORDER BY uploadtime", (since.timestamp(),)))
+    rt = defaultdict(lambda: defaultdict(list))
+    for m in con.execute("SELECT rt.* FROM replay_teams rt JOIN replays r ON r.id = rt.replay_id "
+                         "WHERE r.uploadtime >= ? ORDER BY rt.slot", (since.timestamp(),)):
+        rt[m["replay_id"]][m["side"]].append(m)
+    for r in reps:
+        sides = rt.get(r["id"])
+        if not sides or not sides.get(1) or not sides.get(2):
+            continue
+        d = day(datetime.fromtimestamp(r["uploadtime"], timezone.utc))
+        f = FM.add(sd_format_label(r["format"]))
+        a = len(teams)
+        teams.append([1, r["id"], d, r["rating"] or 0, f, mons_row(sides[1], None)])
+        teams.append([1, r["id"], d, r["rating"] or 0, f, mons_row(sides[2], None)])
+        if r["winner"] in (1, 2):
+            games.append([a, a + 1, 0 if r["winner"] == 1 else 1])
+
+    # Pokédex (types, stats) + ladder in-game (Silph)
+    _, dex = kv_get(con, "sd_pokedex")
+    dex = dex or {}
+    by_key = {species_key(v["name"]): v for v in dex.values() if v.get("name")}
+    by_num = defaultdict(list)
+    for v in dex.values():
+        by_num[v["num"]].append((v["name"], v["types"], v["bs"]))
+    at, silph = kv_get(con, "silph_dexindex_double")
+    _, silph_moves = kv_get(con, "silph_moves")
+    _, silph_items = kv_get(con, "silph_items")
+    ingame, types, stats = [], {}, {}
+    if silph and silph.get("mons"):
+        keys = [silph_key(m, by_num) for m in silph["mons"]]
+        idx = [sp_idx(k, (by_key.get(k) or {}).get("name") or m["name"], sd_name=k in by_key)
+               for k, m in zip(keys, silph["mons"])]
+        dex_first = {}
+        for i, m in zip(idx, silph["mons"]):
+            dex_first.setdefault(m["dex"], i)
+            types[i], stats[i] = m.get("types"), m.get("base_stats")
+        conv = lambda nums: [dex_first[n] for n in nums or [] if n in dex_first]
+        pairs = lambda lst: [[x.get("n"), x.get("p")] for x in lst or []]
+        for i, m in zip(idx, silph["mons"]):
+            ingame.append({"s": i, "r": m.get("rank"), "rd": m.get("rank_delta"), "new": m.get("is_new"),
+                           "it": pairs(m.get("items")), "mv": pairs(m.get("moves")), "ab": pairs(m.get("abilities")),
+                           "na": pairs(m.get("natures")), "spr": pairs(m.get("spreads")),
+                           "mates": conv(m.get("mates")), "ctr": conv(m.get("counters")), "beats": conv(m.get("beats")),
+                           "mega": [[x.get("label"), x.get("stone"), x.get("types"), x.get("stats"), x.get("ability")]
+                                    for x in m.get("mega") or []]})
+    for i, k in enumerate(sp_keys):  # types/stats des espèces absentes du ladder
+        if i not in types and k in by_key:
+            types[i], stats[i] = by_key[k]["types"], by_key[k]["bs"]
+    mvinfo = {m["name"]: [m.get("mtype"), m.get("cat"), m.get("power"), m.get("acc"), m.get("pri"), m.get("desc"),
+                          int(bool(m.get("spread")))]
+              for m in silph_moves or [] if m.get("name")}
+
+    return {
+        "ingame": {"at": at.strftime("%Y-%m-%d %H:%M UTC") if at else None, "mons": ingame},
+        "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
+        "mvinfo": mvinfo, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
+        "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days,
+                 "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
+        "sp": [[k, n] for k, n in zip(sp_keys, SP.names)], "mv": MV.names, "it": IT.names, "ab": AB.names,
+        "na": NA.names, "fm": FM.names, "ev": events, "teams": teams, "games": games,
+    }
+
+
+# --------------------------------------------------------------------------- CLI
+def cmd_sync(a):
+    con = connect(a.db)
+    if a.only in (None, "limitless"):
+        lim = Api(LIMITLESS_URL, delay=a.delay, headers={"X-Access-Key": API_KEY} if API_KEY else None)
+        sync_limitless(con, a.days, a.min_players, set(a.format) if a.format else None,
+                       a.refresh_days, a.page_size, a.max_pages, lim)
+    if a.only in (None, "silph"):
+        sync_pokedex(con, Api(SD_DATA_URL, delay=0.5))
+        sync_silph(con, Api(SILPH_URL, delay=1.0))
+    if a.only in (None, "showdown"):
+        sd = Api(SHOWDOWN_URL, delay=max(a.delay, 0.35))
+        sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), a.days, a.min_rating, a.max_replays, sd)
+
+
+def cmd_report(a):
+    con = connect(a.db)
+    data = build_payload(con, a.days)
+    if not data["teams"]:
+        sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
+    tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    Path(a.out).write_text(tpl.replace("/*__DATA__*/null", payload), encoding="utf-8")
+    n_sd = sum(1 for t in data["teams"] if t[0] == 1)
+    log.info("Rapport écrit : %s — %d équipes (%d Limitless, %d Showdown), %d matchs, %.1f Mo",
+             a.out, len(data["teams"]), len(data["teams"]) - n_sd, n_sd, len(data["games"]),
+             Path(a.out).stat().st_size / 1e6)
+
+
+def cmd_stats(a):
+    con = connect(a.db)
+    n_t = con.execute("SELECT COUNT(*), COALESCE(SUM(has_teams),0) FROM tournaments").fetchone()
+    n_r = con.execute("SELECT COUNT(*) FROM replays").fetchone()[0]
+    print(f"Limitless : {n_t[0]} tournois ({n_t[1]} avec équipes)")
+    print(f"Showdown  : {n_r} replays")
+    at, d = kv_get(con, "silph_dexindex_double")
+    print(f"Silph     : {len((d or {}).get('mons', []))} Pokémon du ladder in-game" + (f" (capturé le {at:%Y-%m-%d})" if at else ""))
+    for r in con.execute("SELECT format, COUNT(*) n, MIN(uploadtime) a, MAX(uploadtime) b FROM replays GROUP BY format"):
+        f = lambda ts: datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
+        print(f"   {r['format']}: {r['n']} ({f(r['a'])} → {f(r['b'])})")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Agrégateur VGC / Pokémon Champions (Limitless + Showdown)")
+    p.add_argument("--db", default="vgc.db")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("sync", help="télécharge les nouvelles données")
+    s.add_argument("--only", choices=["limitless", "showdown", "silph"], help="une seule source")
+    s.add_argument("--days", type=int, default=30, help="fenêtre en jours (défaut 30)")
+    s.add_argument("--min-players", type=int, default=8, help="Limitless : taille mini des tournois")
+    s.add_argument("--format", action="append", help="Limitless : ex. M-C (répétable, défaut tous)")
+    s.add_argument("--refresh-days", type=int, default=3)
+    s.add_argument("--page-size", type=int, default=50)
+    s.add_argument("--max-pages", type=int, default=400)
+    s.add_argument("--sd-reg", action="append",
+                   help=f"Showdown : régulation à suivre, ex. md (répétable). Défaut : {', '.join(DEFAULT_SD_REGS)}")
+    s.add_argument("--sd-format", action="append", help="Showdown : format exact (remplace --sd-reg)")
+    s.add_argument("--min-rating", type=int, default=1300, help="Showdown : rating mini (défaut 1300)")
+    s.add_argument("--max-replays", type=int, default=3000, help="Showdown : max par format et par lancement")
+    s.add_argument("--delay", type=float, default=0.5, help="secondes entre requêtes")
+    s.set_defaults(func=cmd_sync)
+
+    r = sub.add_parser("report", help="rapport HTML interactif")
+    r.add_argument("--days", type=int, default=60, help="données incluses (le filtre fin se fait dans la page)")
+    r.add_argument("--out", default="report.html")
+    r.set_defaults(func=cmd_report)
+
+    st = sub.add_parser("stats", help="état de la base")
+    st.set_defaults(func=cmd_stats)
+
+    a = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()
