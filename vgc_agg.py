@@ -537,7 +537,7 @@ class Dict:
         return self.idx[k]
 
 
-def build_payload(con, days: int, all_formats: bool = False) -> dict:
+def build_payload(con, days: int) -> dict:
     since = utcnow() - timedelta(days=days)
     SP, MV, IT, AB, NA, FM = Dict(species_key), Dict(), Dict(), Dict(), Dict(), Dict(lambda s: s)
     sp_keys: list[str] = []
@@ -566,10 +566,6 @@ def build_payload(con, days: int, all_formats: bool = False) -> dict:
     tours = list(con.execute("SELECT * FROM tournaments WHERE has_teams = 1 AND date >= ? ORDER BY date",
                              (since.isoformat()[:19],)))
     for t in tours:
-        # par défaut on ne garde que Pokémon Champions (M-A, M-B, M-C, M-D…) : Limitless liste aussi
-        # des tournois Écarlate/Violet (SVI, SVF) et des formats personnalisés (CUSTOM)
-        if not all_formats and not str(t["format"] or "").upper().startswith("M-"):
-            continue
         d = parse_date(t["date"]) or since
         ev = len(events)
         events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(t["format"])])
@@ -668,7 +664,7 @@ def cmd_sync(a):
 
 def cmd_report(a):
     con = connect(a.db)
-    data = build_payload(con, a.days, a.all_formats)
+    data = build_payload(con, a.days)
     if not data["teams"]:
         sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
     tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
@@ -718,7 +714,6 @@ def main(argv=None):
     r = sub.add_parser("report", help="rapport HTML interactif")
     r.add_argument("--days", type=int, default=60, help="données incluses (le filtre fin se fait dans la page)")
     r.add_argument("--out", default="report.html")
-    r.add_argument("--all-formats", action="store_true", help="inclure aussi les formats hors Champions (SVI, SVF, CUSTOM…)")
     r.set_defaults(func=cmd_report)
 
     st = sub.add_parser("stats", help="état de la base")
