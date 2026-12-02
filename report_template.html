@@ -357,6 +357,15 @@
       <button class="btn ghost" id="tm-export-all" title="Sauvegarde de toutes tes équipes dans un fichier">Exporter (fichier)</button>
       <label class="btn ghost" style="cursor:pointer">Importer (fichier)<input type="file" id="tm-import-file" accept=".json" hidden></label></span></h2>
     <p class="hint">Tes équipes sont enregistrées dans ce navigateur et restent là quand le rapport est régénéré. Pense à exporter de temps en temps pour garder une copie.</p>
+    <details id="gh-box" style="margin-bottom:12px"><summary><b>Synchronisation GitHub</b> <span id="gh-status" class="hint"></span></summary>
+      <div class="selrow" style="display:block;margin-top:8px">
+        <p class="hint" style="margin-top:0">Tes équipes sont enregistrées dans un fichier de ton dépôt GitHub et se synchronisent entre ton PC et ton téléphone. La clé d'accès reste dans ce navigateur : il faut la saisir une fois par appareil.</p>
+        <div class="row"><label class="f">Pseudo GitHub <input id="gh-owner" placeholder="ioriandreas10-droid" style="width:190px"></label>
+          <label class="f">Dépôt <input id="gh-repo" placeholder="vgc-teams" style="width:150px"></label>
+          <label class="f">Fichier <input id="gh-path" placeholder="teams.json" style="width:120px"></label>
+          <label class="f">Clé d'accès <input id="gh-token" type="password" placeholder="github_pat_…" style="width:220px" autocomplete="off"></label></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="gh-save">Connecter et synchroniser</button><button class="btn ghost" id="gh-sync">Synchroniser maintenant</button><button class="btn red" id="gh-off">Déconnecter cet appareil</button></div>
+      </div></details>
     <div id="tm-list" class="grid"></div>
   </div>
   <div id="tm-editor"></div>
@@ -1070,7 +1079,65 @@ function fighterHead(f, mine) {
 const STORE = "vgcagg.teams.v1";
 let storeOk = true, TEAMS = [];
 try { TEAMS = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch (e) { storeOk = false; }
-function persist() { try { localStorage.setItem(STORE, JSON.stringify(TEAMS)); storeOk = true; } catch (e) { storeOk = false; } renderStoreWarn(); }
+function persist(push = true) { try { localStorage.setItem(STORE, JSON.stringify(TEAMS)); localStorage.setItem(TOMB_KEY, JSON.stringify(TOMB)); storeOk = true; } catch (e) { storeOk = false; } renderStoreWarn(); if (push) ghSchedule(); }
+// ---------- synchronisation GitHub (fichier JSON dans un dépôt, via l'API GitHub)
+const TOMB_KEY = "vgcagg.deleted.v1", GH_KEY = "vgcagg.github.v1";
+let TOMB = {}, GH = null, ghSha = null, ghTimer = null, ghBusy = false;
+try { TOMB = JSON.parse(localStorage.getItem(TOMB_KEY) || "{}"); GH = JSON.parse(localStorage.getItem(GH_KEY) || "null"); } catch (e) {}
+const b64e = str => btoa(unescape(encodeURIComponent(str))), b64d = str => decodeURIComponent(escape(atob(str.replace(/\s/g, ""))));
+const ghUrl = () => `https://api.github.com/repos/${encodeURIComponent(GH.owner)}/${encodeURIComponent(GH.repo)}/contents/${GH.path.split("/").map(encodeURIComponent).join("/")}`;
+const ghHeaders = () => ({ Authorization: `Bearer ${GH.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" });
+function ghState(msg, cls = "mute") { const el = $("#gh-status"); if (el) el.innerHTML = `<span class="${cls}">${msg}</span>`; }
+function mergeTeams(remote) {
+  const tomb = { ...(remote.deleted || {}), ...TOMB };
+  for (const [id, ts] of Object.entries(remote.deleted || {})) tomb[id] = Math.max(ts, TOMB[id] || 0);
+  const byId = new Map();
+  for (const t of [...(remote.teams || []), ...TEAMS]) { const cur = byId.get(t.id); if (!cur || (t.updated || 0) > (cur.updated || 0)) byId.set(t.id, t); }
+  TOMB = tomb;
+  TEAMS = [...byId.values()].filter(t => !(tomb[t.id] && tomb[t.id] >= (t.updated || 0))).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+}
+async function ghPull() {
+  const r = await fetch(ghUrl() + "?t=" + Date.now(), { headers: ghHeaders(), cache: "no-store" });
+  if (r.status === 404) { ghSha = null; return null; }
+  if (!r.ok) throw new Error(r.status === 401 ? "clé d'accès refusée" : r.status === 403 ? "accès interdit (droits de la clé ?)" : "erreur " + r.status);
+  const j = await r.json(); ghSha = j.sha; return JSON.parse(b64d(j.content || "") || "{}");
+}
+async function ghPush() {
+  const body = JSON.stringify({ version: 1, updated: Date.now(), teams: TEAMS, deleted: TOMB }, null, 1);
+  const r = await fetch(ghUrl(), { method: "PUT", headers: { ...ghHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Mise à jour de mes équipes", content: b64e(body), ...(ghSha ? { sha: ghSha } : {}) }) });
+  if (r.status === 409 || r.status === 422) return false;  // modifié ailleurs entre-temps
+  if (!r.ok) throw new Error(r.status === 401 ? "clé d'accès refusée" : r.status === 403 || r.status === 404 ? "écriture refusée (droits Contents de la clé ?)" : "erreur " + r.status);
+  ghSha = (await r.json()).content.sha; return true;
+}
+async function ghSync(pushAfter = true) {
+  if (!GH || ghBusy) return; ghBusy = true; ghState("synchronisation…");
+  try {
+    for (let k = 0; k < 3; k++) {
+      const remote = await ghPull(); const before = JSON.stringify(TEAMS);
+      if (remote) mergeTeams(remote);
+      persist(false); if (JSON.stringify(TEAMS) !== before) { renderTeamList(); if (curTeam) { curTeam = TEAMS.find(t => t.id === curTeam.id) || null; curTeam ? renderEditor() : ($("#tm-editor").innerHTML = ""); } }
+      if (!pushAfter && remote && JSON.stringify((remote.teams || []).map(t => [t.id, t.updated])) === JSON.stringify(TEAMS.map(t => [t.id, t.updated]))) break;
+      if (await ghPush()) break;
+    }
+    ghState(`synchronisé avec GitHub ✓ ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`, "good");
+  } catch (e) { ghState("échec : " + e.message, "bad"); }
+  ghBusy = false;
+}
+function ghSchedule() { if (!GH) return; clearTimeout(ghTimer); ghState("modifications en attente…"); ghTimer = setTimeout(() => ghSync(), 1500); }
+function ghInitUi() {
+  if (GH) { $("#gh-owner").value = GH.owner; $("#gh-repo").value = GH.repo; $("#gh-path").value = GH.path; $("#gh-token").value = "••••••••"; ghState("connecté"); }
+  else { $("#gh-owner").value = (location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : ""); ghState("non connecté (équipes seulement dans ce navigateur)"); }
+  $("#gh-save").onclick = () => { const tok = $("#gh-token").value.trim();
+    GH = { owner: $("#gh-owner").value.trim(), repo: $("#gh-repo").value.trim(), path: $("#gh-path").value.trim() || "teams.json", token: tok.startsWith("•") && GH ? GH.token : tok };
+    if (!GH.owner || !GH.repo || !GH.token) { ghState("renseigne pseudo, dépôt et clé", "bad"); GH = null; return; }
+    try { localStorage.setItem(GH_KEY, JSON.stringify(GH)); } catch (e) {}
+    $("#gh-token").value = "••••••••"; ghSync(); };
+  $("#gh-sync").onclick = () => ghSync();
+  $("#gh-off").onclick = () => { GH = null; ghSha = null; try { localStorage.removeItem(GH_KEY); } catch (e) {} $("#gh-token").value = ""; ghState("déconnecté (les équipes restent dans ce navigateur)"); };
+  if (GH) ghSync(false);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && GH) ghSync(false); });
+}
 function renderStoreWarn() { $("#teams-store-warn").innerHTML = storeOk ? "" : `<div class="notice">Ce navigateur bloque l'enregistrement local pour ce fichier. Tes équipes restent disponibles jusqu'à la fermeture de l'onglet. Utilise « Exporter (fichier) » pour les garder.</div>`; }
 const uid = () => Math.random().toString(36).slice(2, 10);
 const blankMon = () => ({ sp: "", item: "", ability: "", nature: "", moves: ["", "", "", ""], spv: [0, 0, 0, 0, 0, 0] });
@@ -1136,7 +1203,7 @@ function renderEditor() {
       <div id="tm-tab"></div></div>`;
   $("#tm-name").oninput = e => { t.name = e.target.value; saveTeam(t); renderTeamList(); };
   $("#tm-close").onclick = () => { el.innerHTML = ""; curTeam = null; };
-  $("#tm-del").onclick = () => { const b = $("#tm-del"); if (b.dataset.confirm) { TEAMS = TEAMS.filter(x => x.id !== t.id); persist(); el.innerHTML = ""; curTeam = null; renderTeamList(); } else { b.dataset.confirm = 1; b.textContent = "Confirmer la suppression ?"; } };
+  $("#tm-del").onclick = () => { const b = $("#tm-del"); if (b.dataset.confirm) { TEAMS = TEAMS.filter(x => x.id !== t.id); TOMB[t.id] = Date.now(); persist(); el.innerHTML = ""; curTeam = null; renderTeamList(); } else { b.dataset.confirm = 1; b.textContent = "Confirmer la suppression ?"; } };
   $("#tm-dup").onclick = () => { const c = JSON.parse(JSON.stringify(t)); c.id = uid(); c.name += " (copie)"; saveTeam(c); renderTeamList(); openTeam(c.id); };
   $("#tm-paste").onclick = () => { const txt = pasteOf(t.mons.filter(m => m.sp).map(m => ({ name: SPN[spByKey[m.sp]] || m.sp, item: m.item, ability: m.ability, nature: m.nature, moves: m.moves, spv: m.spv })));
     $("#tm-paste-out").innerHTML = `<pre>${esc(txt)}</pre><button class="btn ghost sm" id="tm-copy">Copier</button>`; $("#tm-copy").onclick = e => { navigator.clipboard.writeText(txt); e.target.textContent = "Copié ✓"; }; };
@@ -1428,7 +1495,7 @@ function renderSources() {
 // =====================================================================
 $("#dl-mons").innerHTML = SPN.map(n => `<option value="${esc(n)}">`).join("");
 attachSpeciesPicker($("#gsearch"), v => { $("#gsearch").value = ""; $("#gsearch").blur(); const i = findSp(v); if (i != null) openFiche(i); });
-renderHome(); renderSel(); run(); renderSources(); renderTeamList();
+renderHome(); renderSel(); run(); renderSources(); renderTeamList(); ghInitUi();
 if (POOL.length) { ficheSp = POOL[0]; renderPokeList(); renderFiche(); }
 go(location.hash.slice(1) || "home", false);
 window.addEventListener("hashchange", () => go(location.hash.slice(1) || "home", false));
