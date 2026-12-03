@@ -156,6 +156,7 @@ class Api:
 
     def __init__(self, base: str, delay: float = 0.5, retries: int = 5, timeout: int = 30, headers=None):
         self.base, self.delay, self.retries, self.timeout = base, delay, retries, timeout
+        self.base_delay, self._ok = delay, 0
         self.headers = {"User-Agent": "vgc-agg/2.0 (personal stats project)", "Accept": "application/json"}
         self.headers.update(headers or {})
         self._last = 0.0
@@ -173,12 +174,18 @@ class Api:
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers=self.headers), timeout=self.timeout) as r:
                     body = r.read().decode("utf-8")
+                    self._ok += 1
+                    if self._ok >= 50 and self.delay > self.base_delay:  # tout va bien : on réaccélère un peu
+                        self.delay, self._ok = max(self.base_delay, self.delay * 0.8), 0
                     return body if raw else json.loads(body)
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     return None
                 if e.code in (429, 500, 502, 503, 504):
                     backoff = float(e.headers.get("Retry-After") or 2 ** (attempt + 1))
+                    if e.code == 429:  # trop de requêtes : on espace durablement les suivantes
+                        self.delay, self._ok = min(max(self.delay * 2, 1.0), 10.0), 0
+                        log.info("Rythme réduit : une requête toutes les %.1fs vers %s", self.delay, self.base)
                     log.warning("HTTP %s sur %s, nouvel essai dans %.0fs", e.code, path, backoff)
                     time.sleep(backoff)
                     continue
@@ -235,12 +242,15 @@ def store_tournament(con, t: dict, standings: list, pairings: list | None):
     return has_teams
 
 
-def sync_limitless(con, days, min_players, formats, refresh_days, page_size, max_pages, api: Api, since=None):
+def sync_limitless(con, days, min_players, formats, refresh_days, page_size, max_pages, api: Api, since=None, deadline=None):
     now = utcnow()
     cutoff, settle = (since or now - timedelta(days=days)), now - timedelta(days=refresh_days)
     done = {r["id"]: parse_date(r["date"]) for r in con.execute("SELECT id, date FROM tournaments WHERE COALESCE(source, 'limitless') = 'limitless'")}
     new = updated = skipped = 0
     for page in range(1, max_pages + 1):
+        if deadline is not None and time.monotonic() > deadline:
+            log.info("[Limitless] temps alloué atteint : la suite au prochain passage.")
+            break
         batch = api.get("/tournaments", {"game": "VGC", "limit": page_size, "page": page})
         if not batch:
             break
@@ -855,9 +865,10 @@ def cmd_sync(a):
     since = None if a.days else since_date(a.since)
     days = a.days or (utcnow() - since_date(a.since)).days + 1
     if a.only in (None, "limitless"):
-        lim = Api(LIMITLESS_URL, delay=a.delay, headers={"X-Access-Key": API_KEY} if API_KEY else None)
+        lim = Api(LIMITLESS_URL, delay=max(a.delay, 1.0), headers={"X-Access-Key": API_KEY} if API_KEY else None)
         sync_limitless(con, days, a.min_players, set(a.format) if a.format else None,
-                       a.refresh_days, a.page_size, a.max_pages, lim, since=since)
+                       a.refresh_days, a.page_size, a.max_pages, lim, since=since,
+                       deadline=time.monotonic() + a.time_budget * 60 * 0.4 if a.time_budget else None)
     if a.only in (None, "officiels"):
         sync_official(con, since or since_date(a.since), Api(POKEDATA_URL, delay=1.0))
     if a.only in (None, "silph"):
