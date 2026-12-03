@@ -702,7 +702,7 @@ function pasteOf(sets) {
 }
 function teamLink(t) {
   if (t[0] === 0) { const e = D.ev[t[1]]; return `#${t[3] || "?"} / ${e[2]} · <a href="${esc(e[6])}" target="_blank">${esc(e[0])}</a> (${e[1]})${e[5] ? `<span class="tag">officiel</span>` : ""}`; }
-  return `Showdown ${t[3]} · <a href="https://replay.pokemonshowdown.com/${esc(t[1])}" target="_blank">replay</a>`;
+  return `Showdown ${t[3]} · <a href="https://replay.pokemonshowdown.com/${esc(D.rid[t[1]])}" target="_blank">replay</a>`;
 }
 function groupTeams(idx) {
   const groups = new Map();
@@ -1485,7 +1485,7 @@ $("#home-winners").addEventListener("click", e => { const c = e.target.closest("
 function renderSources() {
   const nSd = T.filter(t => t[0] === 1).length, reps = new Set(T.filter(t => t[0] === 1).map(t => t[1])).size;
   const full = T.filter(t => t[0] === 1 && t[5].every(m => m[5])).length;
-  $("#v-sources").innerHTML = `<div class="card c-purple"><h2>Données incluses</h2><p class="hint">Rapport généré le ${D.meta.generated} · données depuis le ${D.meta.since || "?"} · Showdown : Elo ≥ ${D.meta.sdMinRating ?? 0} (et parties non classées)</p>
+  $("#v-sources").innerHTML = `<div class="card c-purple"><h2>Données incluses</h2><p class="hint">Rapport généré le ${D.meta.generated} · tournois depuis le ${D.meta.since || "?"} · Showdown depuis le ${D.meta.sdSince || D.meta.since || "?"}, Elo ≥ ${D.meta.sdMinRating ?? 0} (et parties non classées). Toutes les autres données restent dans la base.</p>
     <div class="stats"><div class="stat"><b>${D.ev.filter(e => !e[5]).length}</b><span>tournois en ligne (Limitless)</span></div><div class="stat"><b>${D.ev.filter(e => e[5]).length}</b><span>divisions d'événements officiels (RK9)</span></div><div class="stat"><b>${NT - nSd}</b><span>équipes de tournoi</span></div>
     <div class="stat"><b>${reps}</b><span>replays Showdown</span></div><div class="stat"><b>${full}</b><span>open team sheets Showdown</span></div><div class="stat"><b>${G.length}</b><span>matchs</span></div>
     <div class="stat"><b>${ING.length}</b><span>Pokémon au ladder in-game</span></div><div class="stat"><b>${Object.keys(MVI).length}</b><span>attaques connues</span></div></div>
