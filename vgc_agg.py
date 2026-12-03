@@ -38,6 +38,9 @@ from pathlib import Path
 
 LIMITLESS_URL = os.environ.get("LIMITLESS_BASE_URL", "https://play.limitlesstcg.com/api").rstrip("/")
 SHOWDOWN_URL = os.environ.get("SHOWDOWN_REPLAY_URL", "https://replay.pokemonshowdown.com").rstrip("/")
+POKEDATA_URL = os.environ.get("POKEDATA_URL", "https://pokedata.ovh/standings2").rstrip("/")
+MC_START = "2026-09-09"  # début de la régulation M-C : point de départ par défaut de toutes les données
+REGULATIONS = [("2026-04-08", "M-A"), ("2026-06-17", "M-B"), ("2026-09-09", "M-C"), ("2026-12-02", "M-D")]
 SILPH_URL = os.environ.get("SILPH_URL", "https://silph-scope.com/api").rstrip("/")
 SD_DATA_URL = os.environ.get("SD_DATA_URL", "https://play.pokemonshowdown.com/data").rstrip("/")
 API_KEY = os.environ.get("LIMITLESS_API_KEY")  # optionnel
@@ -127,7 +130,24 @@ def connect(path: str) -> sqlite3.Connection:
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(tournaments)")}
+    for col in ("source", "url"):
+        if col not in cols:
+            con.execute(f"ALTER TABLE tournaments ADD COLUMN {col} TEXT")
+    con.commit()
     return con
+
+
+def regulation_for(d: datetime) -> str:
+    reg = REGULATIONS[0][1]
+    for start, name in REGULATIONS:
+        if d.strftime("%Y-%m-%d") >= start:
+            reg = name
+    return reg
+
+
+def since_date(s: str | None) -> datetime:
+    return parse_date((s or MC_START) + "T00:00:00+00:00")
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -140,7 +160,10 @@ class Api:
         self.headers.update(headers or {})
         self._last = 0.0
 
-    def get(self, path: str, params: dict | None = None):
+    def get_text(self, path: str):
+        return self.get(path, raw=True)
+
+    def get(self, path: str, params: dict | None = None, raw: bool = False):
         url = self.base + path + ("?" + urllib.parse.urlencode(params) if params else "")
         for attempt in range(self.retries):
             wait = self.delay - (time.monotonic() - self._last)
@@ -149,7 +172,8 @@ class Api:
             self._last = time.monotonic()
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers=self.headers), timeout=self.timeout) as r:
-                    return json.loads(r.read().decode("utf-8"))
+                    body = r.read().decode("utf-8")
+                    return body if raw else json.loads(body)
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     return None
@@ -203,16 +227,18 @@ def store_tournament(con, t: dict, standings: list, pairings: list | None):
             con.execute("INSERT INTO matches VALUES (?,?,?,?,?,?)",
                         (tid, m.get("phase"), m.get("round"), m.get("player1"), m.get("player2"),
                          w if isinstance(w, str) else None))
-        con.execute("INSERT OR REPLACE INTO tournaments VALUES (?,?,?,?,?,?,?,?)",
-                    (tid, t.get("name"), t.get("date"), t.get("format"), t.get("players"),
-                     t.get("organizerId"), int(has_teams), utcnow().isoformat()))
+        con.execute("INSERT OR REPLACE INTO tournaments (id, name, date, format, players, organizer_id, has_teams, fetched_at, source, url) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (tid, t.get("name"), t.get("date"), t.get("format"), t.get("players"), t.get("organizerId"),
+                     int(has_teams), utcnow().isoformat(), t.get("source") or "limitless",
+                     t.get("url") or f"https://play.limitlesstcg.com/tournament/{tid}/standings"))
     return has_teams
 
 
-def sync_limitless(con, days, min_players, formats, refresh_days, page_size, max_pages, api: Api):
+def sync_limitless(con, days, min_players, formats, refresh_days, page_size, max_pages, api: Api, since=None):
     now = utcnow()
-    cutoff, settle = now - timedelta(days=days), now - timedelta(days=refresh_days)
-    done = {r["id"]: parse_date(r["date"]) for r in con.execute("SELECT id, date FROM tournaments")}
+    cutoff, settle = (since or now - timedelta(days=days)), now - timedelta(days=refresh_days)
+    done = {r["id"]: parse_date(r["date"]) for r in con.execute("SELECT id, date FROM tournaments WHERE COALESCE(source, 'limitless') = 'limitless'")}
     new = updated = skipped = 0
     for page in range(1, max_pages + 1):
         batch = api.get("/tournaments", {"game": "VGC", "limit": page_size, "page": page})
@@ -396,14 +422,15 @@ def _fetch_replays(ids, workers, delay):
         return list(ex.map(one, ids))
 
 
-def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=3, delay=0.35):
+def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=3, delay=0.35, since=None):
     """Synchro incrémentale des replays.
 
     Ordre : 1) les nouveautés (jusqu'au replay le plus récent déjà en base) ; 2) les « trous » laissés par une
     synchro interrompue ; 3) le rattrapage vers le passé jusqu'à la fenêtre --days. Si le temps alloué
     (--time-budget) ou --max-replays est atteint, on s'arrête proprement et on note où reprendre.
     """
-    cutoff = (utcnow() - timedelta(days=days)).timestamp()
+    cutoff = (since or utcnow() - timedelta(days=days)).timestamp()
+    max_replays = max_replays or float("inf")  # 0 = pas de limite
     bot = re.compile(r"bot", re.I)
     out_of_time = lambda: deadline is not None and time.monotonic() > deadline
     for fmt in formats:
@@ -412,11 +439,19 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadlin
             break
         known = {r[0] for r in con.execute("SELECT id FROM replays WHERE format = ?", (fmt,))}
         oldest, newest = con.execute("SELECT MIN(uploadtime), MAX(uploadtime) FROM replays WHERE format = ?", (fmt,)).fetchone()
-        gap_key = f"sd_gaps_{fmt}"
+        gap_key, rating_key, rescan_key = f"sd_gaps_{fmt}", f"sd_rating_{fmt}", f"sd_rescan_{fmt}"
         gaps = [g for g in (kv_get(con, gap_key)[1] or []) if g[1] and g[1] >= cutoff]
-        tasks = [("nouveaux", None, newest)] + [("trou", g[0], g[1]) for g in gaps]
-        if oldest is not None:
-            tasks.append(("historique", oldest, None))
+        prev_rating = kv_get(con, rating_key)[1]
+        if prev_rating is None and known:
+            prev_rating = 1300  # bases créées avant cette version : synchro faite avec Elo ≥ 1300
+        if prev_rating is not None and min_rating < prev_rating:
+            # le filtre Elo a été abaissé : on repasse sur toute la période pour récupérer les parties écartées avant
+            resume = kv_get(con, rescan_key)[1]
+            tasks = [("nouveaux", None, newest), ("complet", resume, None)]
+        else:
+            tasks = [("nouveaux", None, newest)] + [("trou", g[0], g[1]) for g in gaps]
+            if oldest is not None:
+                tasks.append(("historique", oldest, None))
         added, keep_gaps = 0, []
         for n_task, (phase, start, stop_at) in enumerate(tasks):
             if added >= max_replays or out_of_time():
@@ -464,12 +499,131 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadlin
             # interrompu au milieu des nouveautés ou d'un trou : on note la zone restante pour la prochaine fois
             if not finished and stop_at and before:
                 keep_gaps.append([before, stop_at])
+            if phase == "complet":
+                kv_put(con, rescan_key, None if finished else before)
+                if finished:
+                    kv_put(con, rating_key, min_rating)
+                    keep_gaps = []
+        if not any(ph == "complet" for ph, _, _ in tasks) and (prev_rating is None or min_rating <= prev_rating):
+            kv_put(con, rating_key, min_rating)
         kv_put(con, gap_key, keep_gaps)
         if added or known:
             log.info("[Showdown] %s : %d replays ajoutés (rating ≥ %d)%s.", fmt, added, min_rating,
                      f", {len(keep_gaps)} zone(s) à compléter au prochain passage" if keep_gaps else "")
         else:
             log.debug("[Showdown] %s : aucun replay (format inexistant ou encore vide).", fmt)
+
+
+# --------------------------------------------------------------------------- Événements officiels (RK9 via pokedata.ovh)
+_MONTHS = {m: i for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August",
+                                         "September", "October", "November", "December"], 1)}
+
+
+def _event_dates(txt: str):
+    """'October 31-November 1, 2026' -> (début, fin)."""
+    year = int(re.findall(r"(\d{4})", txt)[-1])
+    parts = re.findall(r"([A-Z][a-z]+)\s+(\d{1,2})|(?<=-)(\d{1,2})(?=,)", txt)
+    month, days = None, []
+    for mname, d1, d2 in parts:
+        if mname:
+            month = _MONTHS.get(mname, month)
+            days.append((month, int(d1)))
+        elif d2:
+            days.append((month, int(d2)))
+    start = datetime(year, *days[0], tzinfo=timezone.utc)
+    end = datetime(year, *days[-1], tzinfo=timezone.utc) if len(days) > 1 else start
+    if end < start:
+        end = end.replace(year=year + 1)
+    return start, end
+
+
+OFFICIAL_FORMS = {**{}, ("Sinistcha", 1): "sinistcha", ("Poltchageist", 1): "poltchageist", ("Vivillon", None): "vivillon"}
+_BRACKET = {"Female": "f", "Male": "", "Hisuian Form": "hisui", "Alolan Form": "alola", "Galarian Form": "galar", "Eternal Flower": "eternal",
+            "Dusk Form": "dusk", "Midnight Form": "midnight", "Family of Four": "four", "Low Key Form": "low-key",
+            "Small Size": "small", "Large Size": "large", "Super Size": "super", "Average Size": "",
+            "Combat Breed": "paldea-combat", "Blaze Breed": "paldea-blaze", "Aqua Breed": "paldea-aqua", "Masterpiece Form": ""}
+
+
+def official_species_key(dex, form, name: str) -> str:
+    base = (name or "").split(" [")[0].strip()
+    try:
+        f = int(form or 0)
+    except ValueError:
+        f = 0
+    k = OFFICIAL_FORMS.get((base, f)) or SILPH_FORMS.get((base, f))
+    if k:
+        return k
+    m = re.search(r"\[(.+)\]", name or "")
+    if not f or not m:
+        return species_key(base)
+    tag = m.group(1)
+    if tag.endswith(" Rotom"):
+        return "rotom-" + tag.split()[0].lower()
+    suffix = _BRACKET.get(tag, re.sub(r"\s*(Form|Breed|Size|Style)$", "", tag).lower().replace(" ", "-"))
+    return species_key(base + ("-" + suffix if suffix else ""))
+
+
+def sync_official(con, since: datetime, api: Api, refresh_days: int = 2):
+    """Regionals / Internationaux / Worlds : team lists complètes de tous les joueurs + toutes les rondes."""
+    try:
+        html = api.get_text("/")
+    except Exception as e:
+        log.warning("[Officiels] pokedata.ovh indisponible (%s).", e)
+        return
+    events = re.findall(r'<div class="tournament vg"[^>]*><div class="title">([^<]*)</div><div class="dates">([^<]*)</div>'
+                        r'[\s\S]*?name="id" value="(\d+)"', html or "")
+    known = {r["id"]: r["fetched_at"] for r in con.execute("SELECT id, fetched_at FROM tournaments WHERE source = 'pokedata'")}
+    now, added = utcnow(), 0
+    for title, dates, eid in events:
+        try:
+            start, end = _event_dates(dates)
+        except Exception:
+            continue
+        if end < since or start > now:
+            continue
+        settled = end < now - timedelta(days=refresh_days)
+        ids = {div: f"rk9-{eid}-{div[0]}" for div in ("Masters", "Senior", "Junior")}
+        if settled and all(i in known for i in ids.values()):
+            continue  # événement terminé et déjà en base
+        try:
+            roster = api.get(f"/RosterData/{eid}.json") or []
+        except Exception as e:
+            log.error("[Officiels] %s : roster illisible (%s)", title, e)
+            continue
+        teams = {}
+        for p in roster:
+            teams[(p.get("d"), p.get("n"), p.get("c"))] = p.get("tl") or []
+        for div, tid in ids.items():
+            if settled and tid in known:
+                continue
+            st = api.get(f"/standings/{eid}_{div}.json")
+            players = ((st or {}).get("standings") or {}).get("players") or []
+            if not players:
+                continue
+            rk9 = (st or {}).get("rk9id")
+            standings, pairings = [], []
+            for place, p in enumerate(players, 1):
+                pid = str(p.get("i"))
+                rec = p.get("s") or [0, 0, 0]
+                tl = teams.get((div[0], p.get("n"), p.get("c"))) or []
+                deck = [{"id": official_species_key(x[0], x[1], x[5]), "name": (x[5] or "").split(" [")[0], "nature": x[2],
+                         "tera": x[3], "ability": x[4], "item": x[6], "attacks": x[7] or []} for x in tl if len(x) >= 8]
+                standings.append({"player": pid, "placing": place, "record": {"wins": rec[0], "losses": rec[1], "ties": rec[2]},
+                                  "drop": p.get("d"), "decklist": deck})
+                for rd, r in enumerate(p.get("r") or [], 1):
+                    opp, res = (r + [None, None])[:2]
+                    if opp is None or opp == -1 or p.get("i") > opp:
+                        continue  # bye, ou match déjà compté depuis l'autre joueur
+                    winner = pid if res == 3 else str(opp) if res == 0 else None
+                    pairings.append({"round": rd, "phase": 1, "player1": pid, "player2": str(opp), "winner": winner})
+            t = {"id": tid, "name": f"{title}" + ("" if div == "Masters" else f" ({div})"), "date": start.isoformat(),
+                 "format": regulation_for(start), "players": len(players), "source": "pokedata",
+                 "url": f"https://rk9.gg/tournament/{rk9}" if rk9 else f"https://pokedata.ovh/standings2/{eid}"}
+            has = store_tournament(con, t, standings, pairings)
+            added += 1
+            log.info("[Officiels] %s %s | %s | %d joueurs | équipes: %s", "MAJ" if tid in known else "NEW", start.strftime("%Y-%m-%d"),
+                     t["name"], len(players), "oui" if has else "non")
+    log.info("[Officiels] terminé : %d divisions ajoutées ou mises à jour.", added)
 
 
 # --------------------------------------------------------------------------- Silph Scope (ladder in-game) + Pokédex
@@ -574,8 +728,8 @@ class Dict:
         return self.idx[k]
 
 
-def build_payload(con, days: int, all_formats: bool = False) -> dict:
-    since = utcnow() - timedelta(days=days)
+def build_payload(con, days: int | None = None, all_formats: bool = False, since_s: str | None = None, sd_min_rating: int = 0) -> dict:
+    since = utcnow() - timedelta(days=days) if days else since_date(since_s)
     SP, MV, IT, AB, NA, FM = Dict(species_key), Dict(), Dict(), Dict(), Dict(), Dict(lambda s: s)
     sp_keys: list[str] = []
     events, teams, games = [], [], []
@@ -609,7 +763,8 @@ def build_payload(con, days: int, all_formats: bool = False) -> dict:
             continue
         d = parse_date(t["date"]) or since
         ev = len(events)
-        events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(t["format"])])
+        events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(t["format"]),
+                       1 if t["source"] == "pokedata" else 0, t["url"] or f"https://play.limitlesstcg.com/tournament/{t['id']}/standings"])
         members = defaultdict(list)
         for m in con.execute("SELECT * FROM team_members WHERE tournament_id = ? ORDER BY slot", (t["id"],)):
             members[m["player"]].append(m)
@@ -625,10 +780,14 @@ def build_payload(con, days: int, all_formats: bool = False) -> dict:
                 games.append([a, b, 0 if g["winner"] == g["player1"] else 1])
 
     # Showdown
-    reps = list(con.execute("SELECT * FROM replays WHERE uploadtime >= ? ORDER BY uploadtime", (since.timestamp(),)))
+    # Showdown : tout est en base, mais le rapport ne garde que les parties au-dessus de --sd-min-rating
+    # (et les parties sans classement Elo, souvent des tournois) pour rester léger sur téléphone
+    cond = "uploadtime >= ? AND (COALESCE(rating, 0) = 0 OR rating >= ?)"
+    reps = list(con.execute(f"SELECT * FROM replays WHERE {cond} ORDER BY uploadtime", (since.timestamp(), sd_min_rating)))
     rt = defaultdict(lambda: defaultdict(list))
     for m in con.execute("SELECT rt.* FROM replay_teams rt JOIN replays r ON r.id = rt.replay_id "
-                         "WHERE r.uploadtime >= ? ORDER BY rt.slot", (since.timestamp(),)):
+                         "WHERE r.uploadtime >= ? AND (COALESCE(r.rating, 0) = 0 OR r.rating >= ?) ORDER BY rt.slot",
+                         (since.timestamp(), sd_min_rating)):
         rt[m["replay_id"]][m["side"]].append(m)
     for r in reps:
         sides = rt.get(r["id"])
@@ -681,7 +840,8 @@ def build_payload(con, days: int, all_formats: bool = False) -> dict:
         "ingame": {"at": at.strftime("%Y-%m-%d %H:%M UTC") if at else None, "mons": ingame},
         "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
         "mvinfo": mvinfo, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
-        "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days,
+        "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days or (utcnow() - since).days + 1,
+                 "since": since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating,
                  "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
         "sp": [[k, n] for k, n in zip(sp_keys, SP.names)], "mv": MV.names, "it": IT.names, "ab": AB.names,
         "na": NA.names, "fm": FM.names, "ev": events, "teams": teams, "games": games,
@@ -692,22 +852,26 @@ def build_payload(con, days: int, all_formats: bool = False) -> dict:
 def cmd_sync(a):
     con = connect(a.db)
     deadline = time.monotonic() + a.time_budget * 60 if a.time_budget else None
+    since = None if a.days else since_date(a.since)
+    days = a.days or (utcnow() - since_date(a.since)).days + 1
     if a.only in (None, "limitless"):
         lim = Api(LIMITLESS_URL, delay=a.delay, headers={"X-Access-Key": API_KEY} if API_KEY else None)
-        sync_limitless(con, a.days, a.min_players, set(a.format) if a.format else None,
-                       a.refresh_days, a.page_size, a.max_pages, lim)
+        sync_limitless(con, days, a.min_players, set(a.format) if a.format else None,
+                       a.refresh_days, a.page_size, a.max_pages, lim, since=since)
+    if a.only in (None, "officiels"):
+        sync_official(con, since or since_date(a.since), Api(POKEDATA_URL, delay=1.0))
     if a.only in (None, "silph"):
         sync_pokedex(con, Api(SD_DATA_URL, delay=0.5))
         sync_silph(con, Api(SILPH_URL, delay=1.0))
     if a.only in (None, "showdown"):
         sd = Api(SHOWDOWN_URL, delay=max(a.delay, 0.35))
-        sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), a.days, a.min_rating, a.max_replays, sd,
-                      deadline=deadline, workers=a.workers, delay=max(a.delay, 0.35))
+        sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), days, a.min_rating, a.max_replays, sd,
+                      deadline=deadline, workers=a.workers, delay=max(a.delay, 0.35), since=since)
 
 
 def cmd_report(a):
     con = connect(a.db)
-    data = build_payload(con, a.days, a.all_formats)
+    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating)
     if not data["teams"]:
         sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
     tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
@@ -739,9 +903,10 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("sync", help="télécharge les nouvelles données")
-    s.add_argument("--only", choices=["limitless", "showdown", "silph"], help="une seule source")
-    s.add_argument("--days", type=int, default=30, help="fenêtre en jours (défaut 30)")
-    s.add_argument("--min-players", type=int, default=8, help="Limitless : taille mini des tournois")
+    s.add_argument("--only", choices=["limitless", "officiels", "showdown", "silph"], help="une seule source")
+    s.add_argument("--since", default=MC_START, help=f"récupérer tout depuis cette date (défaut {MC_START}, début de M-C)")
+    s.add_argument("--days", type=int, default=None, help="alternative à --since : fenêtre en jours")
+    s.add_argument("--min-players", type=int, default=4, help="Limitless : taille mini des tournois (défaut 4)")
     s.add_argument("--format", action="append", help="Limitless : ex. M-C (répétable, défaut tous)")
     s.add_argument("--refresh-days", type=int, default=3)
     s.add_argument("--page-size", type=int, default=50)
@@ -749,15 +914,17 @@ def main(argv=None):
     s.add_argument("--sd-reg", action="append",
                    help=f"Showdown : régulation à suivre, ex. md (répétable). Défaut : {', '.join(DEFAULT_SD_REGS)}")
     s.add_argument("--sd-format", action="append", help="Showdown : format exact (remplace --sd-reg)")
-    s.add_argument("--min-rating", type=int, default=1300, help="Showdown : rating mini (défaut 1300)")
-    s.add_argument("--max-replays", type=int, default=3000, help="Showdown : max par format et par lancement")
+    s.add_argument("--min-rating", type=int, default=0, help="Showdown : rating mini à stocker (défaut 0 = tout, bots exclus)")
+    s.add_argument("--max-replays", type=int, default=0, help="Showdown : max par format et par lancement (0 = sans limite)")
     s.add_argument("--delay", type=float, default=0.5, help="secondes entre requêtes")
     s.add_argument("--time-budget", type=float, default=None, help="minutes max pour la synchro Showdown (reprise au passage suivant)")
     s.add_argument("--workers", type=int, default=3, help="Showdown : téléchargements en parallèle (défaut 3)")
     s.set_defaults(func=cmd_sync)
 
     r = sub.add_parser("report", help="rapport HTML interactif")
-    r.add_argument("--days", type=int, default=60, help="données incluses (le filtre fin se fait dans la page)")
+    r.add_argument("--since", default=MC_START, help=f"données incluses depuis cette date (défaut {MC_START})")
+    r.add_argument("--days", type=int, default=None, help="alternative à --since : derniers N jours")
+    r.add_argument("--sd-min-rating", type=int, default=1100, help="Showdown : Elo mini inclus dans le rapport (défaut 1100 ; les parties non classées sont gardées)")
     r.add_argument("--out", default="report.html")
     r.add_argument("--all-formats", action="store_true", help="inclure aussi les formats hors Champions (SVI, SVF, CUSTOM…)")
     r.set_defaults(func=cmd_report)
