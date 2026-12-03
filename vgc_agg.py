@@ -485,7 +485,8 @@ def _fetch_replays(ids, workers, delay):
         return list(ex.map(one, ids))
 
 
-def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=5, delay=0.35, since=None):
+def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=5, delay=0.35, since=None,
+                  recent_only=False):
     """Synchro incrémentale des replays, en deux passes pour avoir chaque nuit les données fraîches d'abord :
 
     passe 1 (tous les formats) : les nouveautés jusqu'au replay le plus récent déjà en base, puis les « trous »
@@ -567,10 +568,10 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadlin
                 S["new_gaps"].append([pos, stop_at])
             if S["newest"] is None:
                 break  # format jamais synchronisé : « nouveaux » a parcouru toute la période
-    # passe 2 : rattrapage historique / repassage complet
+    # passe 2 : rattrapage historique / repassage complet (pas en mode rapide)
     for fmt in formats:
         S = st[fmt]
-        if out_of_time():
+        if out_of_time() or recent_only:
             break
         if S["rescan"]:
             done, pos = run(fmt, "repassage", S["rescan_pos"], None)
@@ -582,7 +583,7 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadlin
     for fmt in formats:
         S = st[fmt]
         kv_put(con, S["keys"]["gaps"], S["new_gaps"])
-        if (not S["rescan"] and (S["prev"] is None or min_rating <= S["prev"])) or S["rescan_done"]:
+        if S["prev"] is None or (not recent_only and not S["rescan"] and min_rating <= S["prev"]) or S["rescan_done"]:
             kv_put(con, S["keys"]["rating"], min_rating)
         if S["added"] or S["known"]:
             log.info("[Showdown] %s : %d replays ajoutés, %d déjà en base ignorés%s.", fmt, S["added"], S["skipped"],
@@ -806,7 +807,7 @@ class Dict:
 
 
 def build_payload(con, days: int | None = None, all_formats: bool = False, since_s: str | None = None, sd_min_rating: int = 0,
-                  sd_days: int | None = None) -> dict:
+                  sd_days: int | None = None, sd_unrated: bool = False) -> dict:
     since = utcnow() - timedelta(days=days) if days else since_date(since_s)
     sd_since = max(since, utcnow() - timedelta(days=sd_days)) if sd_days else since
     rids: list[str] = []
@@ -864,11 +865,14 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
     # Showdown
     # Showdown : tout est en base, mais le rapport ne garde que les parties au-dessus de --sd-min-rating
     # (et les parties sans classement Elo, souvent des tournois) pour rester léger sur téléphone
-    cond = "uploadtime >= ? AND (COALESCE(rating, 0) = 0 OR rating >= ?)"
+    # parties non classées : seulement les tournois Smogon (« smogtours ») par défaut, les autres sont surtout
+    # des défis amicaux en Bo3 (très nombreux) ; --sd-unrated pour toutes les inclure
+    unrated = "COALESCE(rating, 0) = 0" if sd_unrated else "(COALESCE(rating, 0) = 0 AND id LIKE 'smogtours-%')"
+    cond = f"uploadtime >= ? AND ({unrated} OR rating >= ?)"
     reps = list(con.execute(f"SELECT * FROM replays WHERE {cond} ORDER BY uploadtime", (sd_since.timestamp(), sd_min_rating)))
     rt = defaultdict(lambda: defaultdict(list))
     for m in con.execute("SELECT rt.* FROM replay_teams rt JOIN replays r ON r.id = rt.replay_id "
-                         "WHERE r.uploadtime >= ? AND (COALESCE(r.rating, 0) = 0 OR r.rating >= ?) ORDER BY rt.slot",
+                         "WHERE r.uploadtime >= ? AND (" + unrated.replace("rating", "r.rating").replace("id LIKE", "r.id LIKE") + " OR r.rating >= ?) ORDER BY rt.slot",
                          (sd_since.timestamp(), sd_min_rating)):
         rt[m["replay_id"]][m["side"]].append(m)
     for r in reps:
@@ -938,6 +942,12 @@ def cmd_sync(a):
     deadline = time.monotonic() + a.time_budget * 60 if a.time_budget else None
     since = None if a.days else since_date(a.since)
     days = a.days or (utcnow() - since_date(a.since)).days + 1
+    recent = bool(a.recent_days)
+    if recent:
+        # mode rapide : on ne regarde que les derniers jours (pas de rattrapage de l'historique)
+        since = max(since or since_date(a.since), utcnow() - timedelta(days=a.recent_days))
+        days = a.recent_days
+        log.info("Mode rapide : données des %d derniers jours seulement (le rattrapage se fait en mode complet).", a.recent_days)
     lim_thread = None
     if a.only in (None, "limitless"):
         # Limitless autorise 50 requêtes / 5 min : sa synchro tourne en parallèle des autres sources
@@ -961,7 +971,7 @@ def cmd_sync(a):
     if a.only in (None, "showdown"):
         sd = Api(SHOWDOWN_URL, delay=max(a.delay, 0.35))
         sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), days, a.min_rating, a.max_replays, sd,
-                      deadline=deadline, workers=a.workers, delay=max(a.delay, 0.35), since=since)
+                      deadline=deadline, workers=a.workers, delay=max(a.delay, 0.35), since=since, recent_only=recent)
     if lim_thread:
         lim_thread.join()
     con.close()
@@ -969,7 +979,7 @@ def cmd_sync(a):
 
 def cmd_report(a):
     con = connect(a.db)
-    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating, a.sd_days)
+    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating, a.sd_days, a.sd_unrated)
     if not data["teams"]:
         sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
     tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
@@ -1007,6 +1017,8 @@ def main(argv=None):
     s.add_argument("--only", choices=["limitless", "officiels", "showdown", "silph"], help="une seule source")
     s.add_argument("--since", default=MC_START, help=f"récupérer tout depuis cette date (défaut {MC_START}, début de M-C)")
     s.add_argument("--days", type=int, default=None, help="alternative à --since : fenêtre en jours")
+    s.add_argument("--recent-days", type=int, default=None,
+                   help="mode rapide : ne regarder que les N derniers jours (pas de rattrapage historique)")
     s.add_argument("--min-players", type=int, default=4, help="Limitless : taille mini des tournois (défaut 4)")
     s.add_argument("--format", action="append", help="Limitless : ex. M-C (répétable, défaut tous)")
     s.add_argument("--refresh-days", type=int, default=3)
@@ -1025,7 +1037,8 @@ def main(argv=None):
     r = sub.add_parser("report", help="rapport HTML interactif")
     r.add_argument("--since", default=MC_START, help=f"données incluses depuis cette date (défaut {MC_START})")
     r.add_argument("--days", type=int, default=None, help="alternative à --since : derniers N jours")
-    r.add_argument("--sd-min-rating", type=int, default=1400, help="Showdown : Elo mini inclus dans le rapport (défaut 1400 ; les parties non classées sont gardées)")
+    r.add_argument("--sd-min-rating", type=int, default=1400, help="Showdown : Elo mini inclus dans le rapport (défaut 1400)")
+    r.add_argument("--sd-unrated", action="store_true", help="Showdown : inclure toutes les parties non classées (défis Bo3…), pas seulement les tournois Smogon")
     r.add_argument("--sd-days", type=int, default=30, help="Showdown : derniers N jours inclus dans le rapport (défaut 30 ; 0 = toute la période)")
     r.add_argument("--out", default="report.html")
     r.add_argument("--all-formats", action="store_true", help="inclure aussi les formats hors Champions (SVI, SVF, CUSTOM…)")
