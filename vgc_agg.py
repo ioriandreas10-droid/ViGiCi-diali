@@ -146,6 +146,32 @@ def regulation_for(d: datetime) -> str:
     return reg
 
 
+_REG_IN_NAME = re.compile(r"(?:\bM[-\s]?([A-E])\b)|(?:\bReg(?:ulation)?\.?\s*M?[-\s]?([A-E])\b)", re.I)
+
+
+def effective_format(fmt, name, date_s):
+    """Régulation réelle d'un tournoi Limitless.
+
+    Limitless n'a pas encore de code « M-D » : les organisateurs choisissent « M-C » ou « CUSTOM ». On s'appuie
+    donc sur le nom (« Reg M-D », « Champions-MD »…) et sur la date (régulation en vigueur ce jour-là).
+    Renvoie None pour un format personnalisé sans indication (règles inconnues).
+    """
+    fmt = str(fmt or "").upper()
+    d = parse_date(date_s)
+    reg_d = regulation_for(d) if d else None
+    m = _REG_IN_NAME.search(name or "")
+    named = "M-" + (m.group(1) or m.group(2)).upper() if m else None
+    if fmt.startswith("M-"):
+        if named and named > fmt and (not reg_d or named <= reg_d):
+            return named
+        if reg_d and reg_d > fmt:
+            return reg_d  # ex. tournoi « M-C » joué après le passage à M-D : Limitless n'a pas l'option M-D
+        return fmt
+    if fmt == "CUSTOM" and named and (not reg_d or named <= reg_d):
+        return named
+    return None if fmt == "CUSTOM" else fmt
+
+
 def since_date(s: str | None) -> datetime:
     return parse_date((s or MC_START) + "T00:00:00+00:00")
 
@@ -779,8 +805,11 @@ class Dict:
         return self.idx[k]
 
 
-def build_payload(con, days: int | None = None, all_formats: bool = False, since_s: str | None = None, sd_min_rating: int = 0) -> dict:
+def build_payload(con, days: int | None = None, all_formats: bool = False, since_s: str | None = None, sd_min_rating: int = 0,
+                  sd_days: int | None = None) -> dict:
     since = utcnow() - timedelta(days=days) if days else since_date(since_s)
+    sd_since = max(since, utcnow() - timedelta(days=sd_days)) if sd_days else since
+    rids: list[str] = []
     SP, MV, IT, AB, NA, FM = Dict(species_key), Dict(), Dict(), Dict(), Dict(), Dict(lambda s: s)
     sp_keys: list[str] = []
     events, teams, games = [], [], []
@@ -810,11 +839,13 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
     for t in tours:
         # par défaut on ne garde que Pokémon Champions (M-A, M-B, M-C, M-D…) : Limitless liste aussi
         # des tournois Écarlate/Violet (SVI, SVF) et des formats personnalisés (CUSTOM)
-        if not all_formats and not str(t["format"] or "").upper().startswith("M-"):
+        fmt_eff = effective_format(t["format"], t["name"], t["date"]) if (t["source"] or "limitless") == "limitless" else t["format"]
+        if not all_formats and not str(fmt_eff or "").startswith("M-"):
             continue
+        fmt_eff = fmt_eff or t["format"]
         d = parse_date(t["date"]) or since
         ev = len(events)
-        events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(t["format"]),
+        events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(fmt_eff),
                        1 if t["source"] == "pokedata" else 0, t["url"] or f"https://play.limitlesstcg.com/tournament/{t['id']}/standings"])
         members = defaultdict(list)
         for m in con.execute("SELECT * FROM team_members WHERE tournament_id = ? ORDER BY slot", (t["id"],)):
@@ -823,7 +854,7 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         for e in con.execute("SELECT player, placing FROM entries WHERE tournament_id = ?", (t["id"],)):
             if members.get(e["player"]):
                 pos[e["player"]] = len(teams)
-                teams.append([0, ev, day(d), e["placing"] or 0, FM.add(t["format"]), mons_row(members[e["player"]], 1)])
+                teams.append([0, ev, day(d), e["placing"] or 0, FM.add(fmt_eff), mons_row(members[e["player"]], 1)])
         for g in con.execute("SELECT player1, player2, winner FROM matches WHERE tournament_id = ? AND winner IS NOT NULL",
                              (t["id"],)):
             a, b = pos.get(g["player1"]), pos.get(g["player2"])
@@ -834,11 +865,11 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
     # Showdown : tout est en base, mais le rapport ne garde que les parties au-dessus de --sd-min-rating
     # (et les parties sans classement Elo, souvent des tournois) pour rester léger sur téléphone
     cond = "uploadtime >= ? AND (COALESCE(rating, 0) = 0 OR rating >= ?)"
-    reps = list(con.execute(f"SELECT * FROM replays WHERE {cond} ORDER BY uploadtime", (since.timestamp(), sd_min_rating)))
+    reps = list(con.execute(f"SELECT * FROM replays WHERE {cond} ORDER BY uploadtime", (sd_since.timestamp(), sd_min_rating)))
     rt = defaultdict(lambda: defaultdict(list))
     for m in con.execute("SELECT rt.* FROM replay_teams rt JOIN replays r ON r.id = rt.replay_id "
                          "WHERE r.uploadtime >= ? AND (COALESCE(r.rating, 0) = 0 OR r.rating >= ?) ORDER BY rt.slot",
-                         (since.timestamp(), sd_min_rating)):
+                         (sd_since.timestamp(), sd_min_rating)):
         rt[m["replay_id"]][m["side"]].append(m)
     for r in reps:
         sides = rt.get(r["id"])
@@ -847,8 +878,9 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         d = day(datetime.fromtimestamp(r["uploadtime"], timezone.utc))
         f = FM.add(sd_format_label(r["format"]))
         a = len(teams)
-        teams.append([1, r["id"], d, r["rating"] or 0, f, mons_row(sides[1], None)])
-        teams.append([1, r["id"], d, r["rating"] or 0, f, mons_row(sides[2], None)])
+        rids.append(r["id"])  # l'identifiant du replay n'est stocké qu'une fois (les 2 équipes y renvoient)
+        teams.append([1, len(rids) - 1, d, r["rating"] or 0, f, mons_row(sides[1], None)])
+        teams.append([1, len(rids) - 1, d, r["rating"] or 0, f, mons_row(sides[2], None)])
         if r["winner"] in (1, 2):
             games.append([a, a + 1, 0 if r["winner"] == 1 else 1])
 
@@ -888,11 +920,12 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
               for m in silph_moves or [] if m.get("name")}
 
     return {
+        "rid": rids,
         "ingame": {"at": at.strftime("%Y-%m-%d %H:%M UTC") if at else None, "mons": ingame},
         "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
         "mvinfo": mvinfo, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
         "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days or (utcnow() - since).days + 1,
-                 "since": since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating,
+                 "since": since.strftime("%Y-%m-%d"), "sdSince": sd_since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating,
                  "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
         "sp": [[k, n] for k, n in zip(sp_keys, SP.names)], "mv": MV.names, "it": IT.names, "ab": AB.names,
         "na": NA.names, "fm": FM.names, "ev": events, "teams": teams, "games": games,
@@ -936,7 +969,7 @@ def cmd_sync(a):
 
 def cmd_report(a):
     con = connect(a.db)
-    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating)
+    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating, a.sd_days)
     if not data["teams"]:
         sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
     tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
@@ -946,6 +979,9 @@ def cmd_report(a):
     log.info("Rapport écrit : %s — %d équipes (%d Limitless, %d Showdown), %d matchs, %.1f Mo",
              a.out, len(data["teams"]), len(data["teams"]) - n_sd, n_sd, len(data["games"]),
              Path(a.out).stat().st_size / 1e6)
+    if Path(a.out).stat().st_size > 25e6:
+        log.warning("Rapport lourd (%.0f Mo) : il sera lent sur téléphone. Augmente --sd-min-rating ou réduis --sd-days.",
+                    Path(a.out).stat().st_size / 1e6)
 
 
 def cmd_stats(a):
@@ -989,7 +1025,8 @@ def main(argv=None):
     r = sub.add_parser("report", help="rapport HTML interactif")
     r.add_argument("--since", default=MC_START, help=f"données incluses depuis cette date (défaut {MC_START})")
     r.add_argument("--days", type=int, default=None, help="alternative à --since : derniers N jours")
-    r.add_argument("--sd-min-rating", type=int, default=1100, help="Showdown : Elo mini inclus dans le rapport (défaut 1100 ; les parties non classées sont gardées)")
+    r.add_argument("--sd-min-rating", type=int, default=1400, help="Showdown : Elo mini inclus dans le rapport (défaut 1400 ; les parties non classées sont gardées)")
+    r.add_argument("--sd-days", type=int, default=30, help="Showdown : derniers N jours inclus dans le rapport (défaut 30 ; 0 = toute la période)")
     r.add_argument("--out", default="report.html")
     r.add_argument("--all-formats", action="store_true", help="inclure aussi les formats hors Champions (SVI, SVF, CUSTOM…)")
     r.set_defaults(func=cmd_report)
