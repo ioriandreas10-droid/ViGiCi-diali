@@ -40,7 +40,7 @@ jobs:
           restore-keys: vgc-db-
 
       - name: Synchroniser (Limitless, Showdown, Silph Scope)
-        run: python vgc_agg.py sync
+        run: python vgc_agg.py sync --time-budget 25   # 25 min max ; ce qui reste est repris la nuit suivante
         continue-on-error: true   # si une source tombe, on publie quand même avec les données existantes
 
       - name: Sauvegarder la base
