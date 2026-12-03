@@ -26,7 +26,9 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -378,25 +380,58 @@ def store_replay(con, meta: dict, parsed: dict):
                              json.dumps(m["moves"]), m["full"], m["brought"], m["lead"]))
 
 
-def sync_showdown(con, formats, days, min_rating, max_replays, api: Api):
+def _fetch_replays(ids, workers, delay):
+    """Télécharge plusieurs replays en parallèle (chaque fil garde son propre délai de politesse)."""
+    local = threading.local()
+
+    def one(rid):
+        if not hasattr(local, "api"):
+            local.api = Api(SHOWDOWN_URL, delay=delay)
+        try:
+            return rid, local.api.get(f"/{rid}.json")
+        except Exception as e:
+            log.error("Replay %s ignoré : %s", rid, e)
+            return rid, None
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        return list(ex.map(one, ids))
+
+
+def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=3, delay=0.35):
+    """Synchro incrémentale des replays.
+
+    Ordre : 1) les nouveautés (jusqu'au replay le plus récent déjà en base) ; 2) les « trous » laissés par une
+    synchro interrompue ; 3) le rattrapage vers le passé jusqu'à la fenêtre --days. Si le temps alloué
+    (--time-budget) ou --max-replays est atteint, on s'arrête proprement et on note où reprendre.
+    """
     cutoff = (utcnow() - timedelta(days=days)).timestamp()
     bot = re.compile(r"bot", re.I)
+    out_of_time = lambda: deadline is not None and time.monotonic() > deadline
     for fmt in formats:
+        if out_of_time():
+            log.info("[Showdown] temps alloué atteint : la suite au prochain passage.")
+            break
         known = {r[0] for r in con.execute("SELECT id FROM replays WHERE format = ?", (fmt,))}
-        row = con.execute("SELECT MIN(uploadtime), MAX(uploadtime) FROM replays WHERE format = ?", (fmt,)).fetchone()
-        oldest, newest = row[0], row[1]
-        added = 0
-        # phase 1 : nouveautés (jusqu'au plus récent déjà stocké) ; phase 2 : rattrapage vers le passé
-        for phase, start, stop_at in (("nouveaux", None, newest), ("historique", oldest, None)):
-            before = start
-            while added < max_replays:
-                params = {"format": fmt}
-                if before:
-                    params["before"] = before
+        oldest, newest = con.execute("SELECT MIN(uploadtime), MAX(uploadtime) FROM replays WHERE format = ?", (fmt,)).fetchone()
+        gap_key = f"sd_gaps_{fmt}"
+        gaps = [g for g in (kv_get(con, gap_key)[1] or []) if g[1] and g[1] >= cutoff]
+        tasks = [("nouveaux", None, newest)] + [("trou", g[0], g[1]) for g in gaps]
+        if oldest is not None:
+            tasks.append(("historique", oldest, None))
+        added, keep_gaps = 0, []
+        for n_task, (phase, start, stop_at) in enumerate(tasks):
+            if added >= max_replays or out_of_time():
+                keep_gaps += [[s0, s1] for ph, s0, s1 in tasks[n_task:] if ph == "trou"]
+                break
+            before, finished = start, False
+            while True:
+                if added >= max_replays or out_of_time():
+                    break
+                params = {"format": fmt, **({"before": before} if before else {})}
                 page = api.get("/search.json", params) or []
                 if not page:
+                    finished = True
                     break
-                batch, stop = page[:50], False
+                batch, stop, todo = page[:50], False, []
                 for r in batch:
                     ut = r.get("uploadtime") or 0
                     if ut < cutoff or (stop_at and ut <= stop_at):
@@ -406,31 +441,33 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api):
                             or (r.get("rating") or 0) < min_rating
                             or any(bot.search(pl or "") for pl in r.get("players") or [])):
                         continue
-                    try:
-                        rep = api.get(f"/{r['id']}.json")
-                        parsed = parse_replay(rep) if rep else None
-                    except Exception as e:
-                        log.error("Replay %s ignoré : %s", r["id"], e)
-                        continue
+                    todo.append(r)
+                meta = {r["id"]: r for r in todo}
+                for rid, rep in _fetch_replays([r["id"] for r in todo], workers, delay):
+                    parsed = parse_replay(rep) if rep else None
                     if parsed:
-                        store_replay(con, {"id": r["id"], "format": fmt, "uploadtime": ut, "rating": r.get("rating")}, parsed)
-                        known.add(r["id"])
+                        r = meta[rid]
+                        store_replay(con, {"id": rid, "format": fmt, "uploadtime": r.get("uploadtime") or 0, "rating": r.get("rating")}, parsed)
+                        known.add(rid)
                         added += 1
-                        if added % 100 == 0:
-                            log.info("[Showdown] %s : %d replays ajoutés…", fmt, added)
-                    if added >= max_replays:
-                        break
+                if todo:
+                    log.info("[Showdown] %s (%s) : %d replays ajoutés…", fmt, phase, added)
                 if stop or len(page) <= 50:
+                    finished = True
                     break
                 nxt = min(r.get("uploadtime") or 0 for r in batch)
-                if before and nxt >= before:  # pagination qui n'avance plus : on arrête proprement
+                if before and nxt >= before:
                     log.warning("[Showdown] pagination bloquée sur %s, arrêt.", fmt)
+                    finished = True
                     break
                 before = nxt
-            if phase == "nouveaux" and oldest is None:
-                break  # première synchro : la phase 1 a déjà tout parcouru
+            # interrompu au milieu des nouveautés ou d'un trou : on note la zone restante pour la prochaine fois
+            if not finished and stop_at and before:
+                keep_gaps.append([before, stop_at])
+        kv_put(con, gap_key, keep_gaps)
         if added or known:
-            log.info("[Showdown] %s : %d replays ajoutés (rating ≥ %d).", fmt, added, min_rating)
+            log.info("[Showdown] %s : %d replays ajoutés (rating ≥ %d)%s.", fmt, added, min_rating,
+                     f", {len(keep_gaps)} zone(s) à compléter au prochain passage" if keep_gaps else "")
         else:
             log.debug("[Showdown] %s : aucun replay (format inexistant ou encore vide).", fmt)
 
@@ -537,7 +574,7 @@ class Dict:
         return self.idx[k]
 
 
-def build_payload(con, days: int) -> dict:
+def build_payload(con, days: int, all_formats: bool = False) -> dict:
     since = utcnow() - timedelta(days=days)
     SP, MV, IT, AB, NA, FM = Dict(species_key), Dict(), Dict(), Dict(), Dict(), Dict(lambda s: s)
     sp_keys: list[str] = []
@@ -566,6 +603,10 @@ def build_payload(con, days: int) -> dict:
     tours = list(con.execute("SELECT * FROM tournaments WHERE has_teams = 1 AND date >= ? ORDER BY date",
                              (since.isoformat()[:19],)))
     for t in tours:
+        # par défaut on ne garde que Pokémon Champions (M-A, M-B, M-C, M-D…) : Limitless liste aussi
+        # des tournois Écarlate/Violet (SVI, SVF) et des formats personnalisés (CUSTOM)
+        if not all_formats and not str(t["format"] or "").upper().startswith("M-"):
+            continue
         d = parse_date(t["date"]) or since
         ev = len(events)
         events.append([t["name"], t["date"][:10], t["players"], t["id"], FM.add(t["format"])])
@@ -650,6 +691,7 @@ def build_payload(con, days: int) -> dict:
 # --------------------------------------------------------------------------- CLI
 def cmd_sync(a):
     con = connect(a.db)
+    deadline = time.monotonic() + a.time_budget * 60 if a.time_budget else None
     if a.only in (None, "limitless"):
         lim = Api(LIMITLESS_URL, delay=a.delay, headers={"X-Access-Key": API_KEY} if API_KEY else None)
         sync_limitless(con, a.days, a.min_players, set(a.format) if a.format else None,
@@ -659,12 +701,13 @@ def cmd_sync(a):
         sync_silph(con, Api(SILPH_URL, delay=1.0))
     if a.only in (None, "showdown"):
         sd = Api(SHOWDOWN_URL, delay=max(a.delay, 0.35))
-        sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), a.days, a.min_rating, a.max_replays, sd)
+        sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), a.days, a.min_rating, a.max_replays, sd,
+                      deadline=deadline, workers=a.workers, delay=max(a.delay, 0.35))
 
 
 def cmd_report(a):
     con = connect(a.db)
-    data = build_payload(con, a.days)
+    data = build_payload(con, a.days, a.all_formats)
     if not data["teams"]:
         sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
     tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
@@ -709,11 +752,14 @@ def main(argv=None):
     s.add_argument("--min-rating", type=int, default=1300, help="Showdown : rating mini (défaut 1300)")
     s.add_argument("--max-replays", type=int, default=3000, help="Showdown : max par format et par lancement")
     s.add_argument("--delay", type=float, default=0.5, help="secondes entre requêtes")
+    s.add_argument("--time-budget", type=float, default=None, help="minutes max pour la synchro Showdown (reprise au passage suivant)")
+    s.add_argument("--workers", type=int, default=3, help="Showdown : téléchargements en parallèle (défaut 3)")
     s.set_defaults(func=cmd_sync)
 
     r = sub.add_parser("report", help="rapport HTML interactif")
     r.add_argument("--days", type=int, default=60, help="données incluses (le filtre fin se fait dans la page)")
     r.add_argument("--out", default="report.html")
+    r.add_argument("--all-formats", action="store_true", help="inclure aussi les formats hors Champions (SVI, SVF, CUSTOM…)")
     r.set_defaults(func=cmd_report)
 
     st = sub.add_parser("stats", help="état de la base")
