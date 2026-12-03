@@ -127,7 +127,7 @@ def sd_format_label(fmt: str) -> str:
 
 
 def connect(path: str) -> sqlite3.Connection:
-    con = sqlite3.connect(path)
+    con = sqlite3.connect(path, timeout=120)  # plusieurs sources peuvent écrire en parallèle
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(tournaments)")}
@@ -161,6 +161,32 @@ class Api:
         self.headers.update(headers or {})
         self._last = 0.0
 
+    def _pace(self, headers):
+        """Lit les en-têtes de quota (RateLimit-Remaining / Reset) et répartit les requêtes restantes
+        jusqu'à la réinitialisation, pour ne jamais déclencher de 429."""
+        h = {k.lower(): v for k, v in (headers or {}).items()}
+        rem = h.get("x-ratelimit-remaining") or h.get("ratelimit-remaining")
+        reset = h.get("x-ratelimit-reset") or h.get("ratelimit-reset")
+        rl = h.get("ratelimit")  # format Limitless : '"50-in-5min"; r=49; t=300'
+        if rl and rem is None:
+            mr, mt = re.search(r"\br=(\d+)", rl), re.search(r"\bt=(\d+)", rl)
+            if mr and mt:
+                rem, reset = mr.group(1), mt.group(1)
+        try:
+            rem, reset = int(float(rem)), float(reset)
+        except (TypeError, ValueError):
+            return
+        wait = reset - time.time() if reset > 1e9 else reset  # horodatage ou nombre de secondes
+        if wait <= 0:
+            return
+        target = wait / max(rem, 1)
+        if rem <= 1:
+            log.info("Quota presque épuisé vers %s : pause de %.0fs", self.base, wait)
+            time.sleep(min(wait, 600))
+            self.delay = self.base_delay
+        elif target > self.delay:
+            self.delay = min(target, 30.0)
+
     def get_text(self, path: str):
         return self.get(path, raw=True)
 
@@ -174,6 +200,7 @@ class Api:
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers=self.headers), timeout=self.timeout) as r:
                     body = r.read().decode("utf-8")
+                    self._pace(r.headers)
                     self._ok += 1
                     if self._ok >= 50 and self.delay > self.base_delay:  # tout va bien : on réaccélère un peu
                         self.delay, self._ok = max(self.base_delay, self.delay * 0.8), 0
@@ -864,11 +891,21 @@ def cmd_sync(a):
     deadline = time.monotonic() + a.time_budget * 60 if a.time_budget else None
     since = None if a.days else since_date(a.since)
     days = a.days or (utcnow() - since_date(a.since)).days + 1
+    lim_thread = None
     if a.only in (None, "limitless"):
-        lim = Api(LIMITLESS_URL, delay=max(a.delay, 1.0), headers={"X-Access-Key": API_KEY} if API_KEY else None)
-        sync_limitless(con, days, a.min_players, set(a.format) if a.format else None,
-                       a.refresh_days, a.page_size, a.max_pages, lim, since=since,
-                       deadline=time.monotonic() + a.time_budget * 60 * 0.4 if a.time_budget else None)
+        # Limitless autorise 50 requêtes / 5 min : sa synchro tourne en parallèle des autres sources
+        def run_limitless():
+            c2 = connect(a.db)
+            try:
+                lim = Api(LIMITLESS_URL, delay=max(a.delay, 1.0), headers={"X-Access-Key": API_KEY} if API_KEY else None)
+                sync_limitless(c2, days, a.min_players, set(a.format) if a.format else None,
+                               a.refresh_days, a.page_size, a.max_pages, lim, since=since, deadline=deadline)
+            except Exception as e:
+                log.error("[Limitless] arrêt : %s", e)
+            finally:
+                c2.close()
+        lim_thread = threading.Thread(target=run_limitless, name="limitless")
+        lim_thread.start()
     if a.only in (None, "officiels"):
         sync_official(con, since or since_date(a.since), Api(POKEDATA_URL, delay=1.0))
     if a.only in (None, "silph"):
@@ -878,6 +915,9 @@ def cmd_sync(a):
         sd = Api(SHOWDOWN_URL, delay=max(a.delay, 0.35))
         sync_showdown(con, a.sd_format or sd_candidates(a.sd_reg or DEFAULT_SD_REGS), days, a.min_rating, a.max_replays, sd,
                       deadline=deadline, workers=a.workers, delay=max(a.delay, 0.35), since=since)
+    if lim_thread:
+        lim_thread.join()
+    con.close()
 
 
 def cmd_report(a):
