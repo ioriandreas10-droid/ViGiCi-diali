@@ -459,96 +459,110 @@ def _fetch_replays(ids, workers, delay):
         return list(ex.map(one, ids))
 
 
-def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=3, delay=0.35, since=None):
-    """Synchro incrémentale des replays.
+def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadline=None, workers=5, delay=0.35, since=None):
+    """Synchro incrémentale des replays, en deux passes pour avoir chaque nuit les données fraîches d'abord :
 
-    Ordre : 1) les nouveautés (jusqu'au replay le plus récent déjà en base) ; 2) les « trous » laissés par une
-    synchro interrompue ; 3) le rattrapage vers le passé jusqu'à la fenêtre --days. Si le temps alloué
-    (--time-budget) ou --max-replays est atteint, on s'arrête proprement et on note où reprendre.
+    passe 1 (tous les formats) : les nouveautés jusqu'au replay le plus récent déjà en base, puis les « trous »
+    laissés par une synchro interrompue ; passe 2 (tous les formats) : le rattrapage vers le passé, ou un
+    repassage complet si le filtre Elo a été abaissé. Les replays déjà en base ne sont jamais retéléchargés.
+    Arrêt propre quand --time-budget est atteint : la position est notée et reprise au passage suivant.
     """
     cutoff = (since or utcnow() - timedelta(days=days)).timestamp()
     max_replays = max_replays or float("inf")  # 0 = pas de limite
     bot = re.compile(r"bot", re.I)
     out_of_time = lambda: deadline is not None and time.monotonic() > deadline
+    # régulation la plus récente d'abord (M-D avant M-C)
+    formats = sorted(formats, key=lambda f: (sd_format_label(f), f), reverse=True)
+
+    st = {}
     for fmt in formats:
-        if out_of_time():
-            log.info("[Showdown] temps alloué atteint : la suite au prochain passage.")
-            break
         known = {r[0] for r in con.execute("SELECT id FROM replays WHERE format = ?", (fmt,))}
         oldest, newest = con.execute("SELECT MIN(uploadtime), MAX(uploadtime) FROM replays WHERE format = ?", (fmt,)).fetchone()
-        gap_key, rating_key, rescan_key = f"sd_gaps_{fmt}", f"sd_rating_{fmt}", f"sd_rescan_{fmt}"
-        gaps = [g for g in (kv_get(con, gap_key)[1] or []) if g[1] and g[1] >= cutoff]
-        prev_rating = kv_get(con, rating_key)[1]
-        if prev_rating is None and known:
-            prev_rating = 1300  # bases créées avant cette version : synchro faite avec Elo ≥ 1300
-        if prev_rating is not None and min_rating < prev_rating:
-            # le filtre Elo a été abaissé : on repasse sur toute la période pour récupérer les parties écartées avant
-            resume = kv_get(con, rescan_key)[1]
-            tasks = [("nouveaux", None, newest), ("complet", resume, None)]
-        else:
-            tasks = [("nouveaux", None, newest)] + [("trou", g[0], g[1]) for g in gaps]
-            if oldest is not None:
-                tasks.append(("historique", oldest, None))
-        added, keep_gaps = 0, []
-        for n_task, (phase, start, stop_at) in enumerate(tasks):
-            if added >= max_replays or out_of_time():
-                keep_gaps += [[s0, s1] for ph, s0, s1 in tasks[n_task:] if ph == "trou"]
+        keys = {k: f"sd_{k}_{fmt}" for k in ("gaps", "rating", "rescan")}
+        prev = kv_get(con, keys["rating"])[1]
+        if prev is None and known:
+            prev = 1300  # bases créées avant la v5 : synchro faite avec Elo ≥ 1300
+        st[fmt] = {"known": known, "oldest": oldest, "newest": newest, "keys": keys, "prev": prev, "added": 0, "skipped": 0,
+                   "gaps": [g for g in (kv_get(con, keys["gaps"])[1] or []) if g[1] and g[1] >= cutoff], "new_gaps": [],
+                   "rescan": prev is not None and min_rating < prev, "rescan_pos": kv_get(con, keys["rescan"])[1], "rescan_done": False}
+
+    def run(fmt, phase, start, stop_at):
+        """Parcourt la recherche Showdown à partir de `start` vers le passé. Renvoie (terminé, position)."""
+        S = st[fmt]
+        before = start
+        while True:
+            if S["added"] >= max_replays or out_of_time():
+                return False, before
+            page = api.get("/search.json", {"format": fmt, **({"before": before} if before else {})}) or []
+            if not page:
+                return True, before
+            batch, stop, todo = page[:50], False, []
+            for r in batch:
+                ut = r.get("uploadtime") or 0
+                if ut < cutoff or (stop_at and ut <= stop_at):
+                    stop = True
+                    break
+                if r["id"] in S["known"]:
+                    S["skipped"] += 1
+                    continue
+                if (r.get("private") or r.get("password") or (r.get("rating") or 0) < min_rating
+                        or any(bot.search(pl or "") for pl in r.get("players") or [])):
+                    continue
+                todo.append(r)
+            meta = {r["id"]: r for r in todo}
+            for rid, rep in _fetch_replays([r["id"] for r in todo], workers, delay):
+                parsed = parse_replay(rep) if rep else None
+                if parsed:
+                    r = meta[rid]
+                    store_replay(con, {"id": rid, "format": fmt, "uploadtime": r.get("uploadtime") or 0, "rating": r.get("rating")}, parsed)
+                    S["known"].add(rid)
+                    S["added"] += 1
+            if todo:
+                day = datetime.fromtimestamp(min(r.get("uploadtime") or 0 for r in batch), timezone.utc).strftime("%Y-%m-%d")
+                log.info("[Showdown] %s (%s, jusqu'au %s) : %d ajoutés, %d déjà en base ignorés", fmt, phase, day, S["added"], S["skipped"])
+            if stop or len(page) <= 50:
+                return True, before
+            nxt = min(r.get("uploadtime") or 0 for r in batch)
+            if before and nxt >= before:
+                log.warning("[Showdown] pagination bloquée sur %s, arrêt.", fmt)
+                return True, before
+            before = nxt
+
+    # passe 1 : données fraîches de tous les formats
+    for fmt in formats:
+        S = st[fmt]
+        tasks = [("nouveaux", None, S["newest"])] + [("trou", g[0], g[1]) for g in S["gaps"]]
+        for i, (phase, start, stop_at) in enumerate(tasks):
+            if out_of_time():
+                S["new_gaps"] += [[t[1], t[2]] for t in tasks[i:] if t[0] == "trou"]
                 break
-            before, finished = start, False
-            while True:
-                if added >= max_replays or out_of_time():
-                    break
-                params = {"format": fmt, **({"before": before} if before else {})}
-                page = api.get("/search.json", params) or []
-                if not page:
-                    finished = True
-                    break
-                batch, stop, todo = page[:50], False, []
-                for r in batch:
-                    ut = r.get("uploadtime") or 0
-                    if ut < cutoff or (stop_at and ut <= stop_at):
-                        stop = True
-                        break
-                    if (r.get("private") or r.get("password") or r["id"] in known
-                            or (r.get("rating") or 0) < min_rating
-                            or any(bot.search(pl or "") for pl in r.get("players") or [])):
-                        continue
-                    todo.append(r)
-                meta = {r["id"]: r for r in todo}
-                for rid, rep in _fetch_replays([r["id"] for r in todo], workers, delay):
-                    parsed = parse_replay(rep) if rep else None
-                    if parsed:
-                        r = meta[rid]
-                        store_replay(con, {"id": rid, "format": fmt, "uploadtime": r.get("uploadtime") or 0, "rating": r.get("rating")}, parsed)
-                        known.add(rid)
-                        added += 1
-                if todo:
-                    log.info("[Showdown] %s (%s) : %d replays ajoutés…", fmt, phase, added)
-                if stop or len(page) <= 50:
-                    finished = True
-                    break
-                nxt = min(r.get("uploadtime") or 0 for r in batch)
-                if before and nxt >= before:
-                    log.warning("[Showdown] pagination bloquée sur %s, arrêt.", fmt)
-                    finished = True
-                    break
-                before = nxt
-            # interrompu au milieu des nouveautés ou d'un trou : on note la zone restante pour la prochaine fois
-            if not finished and stop_at and before:
-                keep_gaps.append([before, stop_at])
-            if phase == "complet":
-                kv_put(con, rescan_key, None if finished else before)
-                if finished:
-                    kv_put(con, rating_key, min_rating)
-                    keep_gaps = []
-        if not any(ph == "complet" for ph, _, _ in tasks) and (prev_rating is None or min_rating <= prev_rating):
-            kv_put(con, rating_key, min_rating)
-        kv_put(con, gap_key, keep_gaps)
-        if added or known:
-            log.info("[Showdown] %s : %d replays ajoutés (rating ≥ %d)%s.", fmt, added, min_rating,
-                     f", {len(keep_gaps)} zone(s) à compléter au prochain passage" if keep_gaps else "")
-        else:
-            log.debug("[Showdown] %s : aucun replay (format inexistant ou encore vide).", fmt)
+            done, pos = run(fmt, phase, start, stop_at)
+            if not done and stop_at and pos:
+                S["new_gaps"].append([pos, stop_at])
+            if S["newest"] is None:
+                break  # format jamais synchronisé : « nouveaux » a parcouru toute la période
+    # passe 2 : rattrapage historique / repassage complet
+    for fmt in formats:
+        S = st[fmt]
+        if out_of_time():
+            break
+        if S["rescan"]:
+            done, pos = run(fmt, "repassage", S["rescan_pos"], None)
+            kv_put(con, S["keys"]["rescan"], None if done else pos)
+            S["rescan_done"] = done
+        elif S["oldest"] is not None:
+            run(fmt, "historique", S["oldest"], None)
+    # mémorisation
+    for fmt in formats:
+        S = st[fmt]
+        kv_put(con, S["keys"]["gaps"], S["new_gaps"])
+        if (not S["rescan"] and (S["prev"] is None or min_rating <= S["prev"])) or S["rescan_done"]:
+            kv_put(con, S["keys"]["rating"], min_rating)
+        if S["added"] or S["known"]:
+            log.info("[Showdown] %s : %d replays ajoutés, %d déjà en base ignorés%s.", fmt, S["added"], S["skipped"],
+                     f", {len(S['new_gaps'])} zone(s) à compléter" if S["new_gaps"] else "")
+    if out_of_time():
+        log.info("[Showdown] temps alloué atteint : la suite au prochain passage (rien n'est retéléchargé).")
 
 
 # --------------------------------------------------------------------------- Événements officiels (RK9 via pokedata.ovh)
@@ -969,7 +983,7 @@ def main(argv=None):
     s.add_argument("--max-replays", type=int, default=0, help="Showdown : max par format et par lancement (0 = sans limite)")
     s.add_argument("--delay", type=float, default=0.5, help="secondes entre requêtes")
     s.add_argument("--time-budget", type=float, default=None, help="minutes max pour la synchro Showdown (reprise au passage suivant)")
-    s.add_argument("--workers", type=int, default=3, help="Showdown : téléchargements en parallèle (défaut 3)")
+    s.add_argument("--workers", type=int, default=5, help="Showdown : téléchargements en parallèle (défaut 5)")
     s.set_defaults(func=cmd_sync)
 
     r = sub.add_parser("report", help="rapport HTML interactif")
