@@ -19,7 +19,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 350
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -39,8 +39,9 @@ jobs:
           key: vgc-db-${{ github.run_id }}
           restore-keys: vgc-db-
 
-      - name: Synchroniser (Limitless, Showdown, Silph Scope)
-        run: python vgc_agg.py sync --time-budget 25   # 25 min max ; ce qui reste est repris la nuit suivante
+      - name: Synchroniser (Limitless, officiels RK9, Showdown, Silph Scope)
+        # tout depuis le début de M-C ; 5 h max par passage (le rattrapage initial), ensuite quelques minutes par nuit
+        run: python vgc_agg.py sync --time-budget 300
         continue-on-error: true   # si une source tombe, on publie quand même avec les données existantes
 
       - name: Sauvegarder la base
