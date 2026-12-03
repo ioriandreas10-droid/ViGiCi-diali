@@ -1,11 +1,22 @@
-# Mise à jour automatique : chaque nuit, GitHub récupère les données, génère le rapport
-# et le publie sur GitHub Pages (https://<ton-pseudo>.github.io/<nom-du-depot>/).
+# Mise à jour automatique : récupère les données, génère le rapport et le publie sur GitHub Pages
+# (https://<ton-pseudo>.github.io/<nom-du-depot>/).
+#
+# Deux modes :
+#   - rapide  (chaque nuit)       : seulement les 3 derniers jours -> quelques minutes
+#   - complet (le dimanche, ou à la main) : rattrapage de tout l'historique depuis M-C (jusqu'à 5 h)
 name: Mise à jour VGC
 
 on:
   schedule:
-    - cron: "17 4 * * *"     # tous les jours à 04:17 UTC
-  workflow_dispatch:          # bouton « Run workflow » pour lancer à la main
+    - cron: "17 4 * * *"      # rapide, tous les jours à 04:17 UTC
+    - cron: "37 1 * * 0"      # complet, le dimanche à 01:37 UTC
+  workflow_dispatch:          # bouton « Run workflow »
+    inputs:
+      mode:
+        description: "rapide = derniers jours seulement ; complet = rattrapage de tout l'historique"
+        type: choice
+        options: [rapide, complet]
+        default: rapide
 
 permissions:
   contents: read
@@ -30,8 +41,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # La base SQLite est conservée d'un jour à l'autre dans le cache GitHub
-      # (pas dans le dépôt), pour que la synchro reste incrémentale.
+      # La base SQLite est conservée d'un jour à l'autre dans le cache GitHub (pas dans le dépôt)
       - name: Récupérer la base de la veille
         uses: actions/cache/restore@v4
         with:
@@ -40,9 +50,17 @@ jobs:
           restore-keys: vgc-db-
 
       - name: Synchroniser (Limitless, officiels RK9, Showdown, Silph Scope)
-        # tout depuis le début de M-C ; 5 h max par passage (le rattrapage initial), ensuite quelques minutes par nuit
-        run: python vgc_agg.py sync --time-budget 300
         continue-on-error: true   # si une source tombe, on publie quand même avec les données existantes
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ "${{ github.event.schedule }}" = "37 1 * * 0" ]; then MODE=complet; fi
+          if [ "$MODE" = "complet" ]; then
+            echo "Mode complet : rattrapage de tout l'historique depuis M-C"
+            python vgc_agg.py sync --time-budget 300
+          else
+            echo "Mode rapide : 3 derniers jours"
+            python vgc_agg.py sync --recent-days 3 --time-budget 60
+          fi
 
       - name: Sauvegarder la base
         if: always() && hashFiles('vgc.db') != ''
