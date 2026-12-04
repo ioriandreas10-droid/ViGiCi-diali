@@ -301,7 +301,13 @@
       </div>
       <div class="card c-teal"><h2 id="mates-title"></h2><p class="hint" id="mates-hint"></p><div id="mates"></div></div>
       <div class="card c-orange" id="sets-card"><h2>Sets dans ces équipes</h2><p class="hint">Sets complets (tournois + open team sheets Showdown).</p><div id="sets"></div></div>
-      <div class="card c-yellow"><h2>Équipes correspondantes</h2><p class="hint" id="teams-hint"></p><div id="teams"></div></div>
+      <div class="card c-yellow"><h2>Équipes correspondantes</h2>
+        <div class="row" style="margin-bottom:6px"><label class="f">Trier par <select id="tm-sort">
+          <option value="n">Plus jouées</option><option value="wr">Win rate (ajusté)</option><option value="wrr">Win rate brut</option>
+          <option value="w">Victoires</option><option value="place">Meilleur classement (tournois)</option><option value="elo">Meilleur Elo (Showdown)</option>
+          <option value="recent">Plus récentes</option></select></label>
+          <label class="f">Matchs min. <select id="tm-min"><option>0</option><option>1</option><option selected>3</option><option>5</option><option>10</option><option>20</option></select></label></div>
+        <p class="hint" id="teams-hint"></p><div id="teams"></div></div>
     </div>
     <div class="side">
       <div class="card c-red">
@@ -708,8 +714,10 @@ function groupTeams(idx) {
   const groups = new Map();
   for (const i of idx) {
     const key = TSP[i].slice().sort((a, b) => a - b).join(",");
-    const g = groups.get(key) || groups.set(key, { mons: TSP[i].slice().sort((a, b) => SPN[a].localeCompare(SPN[b])), n: 0, w: 0, l: 0, best: null, score: -1e9 }).get(key);
-    g.n++; g.w += TW[i]; g.l += TL[i];
+    const g = groups.get(key) || groups.set(key, { mons: TSP[i].slice().sort((a, b) => SPN[a].localeCompare(SPN[b])), n: 0, w: 0, l: 0, best: null, score: -1e9, day: 0, place: null, elo: 0 }).get(key);
+    g.n++; g.w += TW[i]; g.l += TL[i]; g.day = Math.max(g.day, T[i][2]);
+    if (T[i][0] === 0) { if (T[i][3] > 0) { const pl = T[i][3] / Math.max(1, D.ev[T[i][1]][2] || 1); if (g.place == null || pl < g.place) { g.place = pl; g.placeTxt = `#${T[i][3]} / ${D.ev[T[i][1]][2]}`; } } }
+    else g.elo = Math.max(g.elo, T[i][3] || 0);
     const t = T[i], full = t[5].every(m => m[5]);
     const score = (full ? 1e6 : 0) + (t[0] === 0 ? (D.ev[t[1]][2] || 0) * 10 - (t[3] || 999) : t[3]);
     if (score > g.score) { g.score = score; g.best = i; }
@@ -718,15 +726,32 @@ function groupTeams(idx) {
 }
 function teamBlock(g) { const t = T[g.best], full = t[5].every(m => m[5]);
   return `<div class="team"><div class="row" style="justify-content:space-between"><div>${g.mons.map(mon).join("")}</div>
-    <span class="mute">x${g.n} · ${g.w}-${g.l} · ${fmtWr(pct(g.w, g.w + g.l))}</span></div>
+    <span class="mute">x${g.n} · ${g.w}-${g.l} · <b>${fmtWr(pct(g.w, g.w + g.l))}</b>${g.placeTxt ? ` · meilleur ${g.placeTxt}` : ""}${g.elo ? ` · Elo max ${g.elo}` : ""} · ${new Date(g.day * 864e5).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></div>
     <div class="hint" style="margin:2px 0 0">${teamLink(t)}${full ? "" : `<span class="tag">set partiel</span>`}</div>
     <details><summary class="mute">Voir les sets</summary>${setCards(teamToSets(t))}<pre>${esc(pasteOf(teamToSets(t)))}</pre>
     <div class="row"><button class="btn ghost sm" data-copy>Copier le paste</button><button class="btn ghost sm" data-saveteam="${g.best}">Enregistrer dans mes équipes</button></div></details></div>`; }
+let TMS = { M: [], lim: 40 };
+const TM_SORT = {
+  n: [(a, b) => b.n - a.n || wrAdj(b) - wrAdj(a), "les plus jouées"],
+  wr: [(a, b) => wrAdj(b) - wrAdj(a) || b.n - a.n, "meilleur win rate ajusté (les petits échantillons sont ramenés vers 50 %)"],
+  wrr: [(a, b) => (pct(b.w, b.w + b.l) || 0) - (pct(a.w, a.w + a.l) || 0) || (b.w + b.l) - (a.w + a.l), "meilleur win rate brut"],
+  w: [(a, b) => b.w - a.w || wrAdj(b) - wrAdj(a), "plus de victoires"],
+  place: [(a, b) => (a.place ?? 9) - (b.place ?? 9) || b.n - a.n, "meilleur classement relatif en tournoi (place / nombre de joueurs)"],
+  elo: [(a, b) => b.elo - a.elo || b.n - a.n, "meilleur Elo Showdown"],
+  recent: [(a, b) => b.day - a.day || b.n - a.n, "jouées le plus récemment"],
+};
+const wrAdj = g => 100 * (g.w + 5) / (g.w + g.l + 10);
 function renderTeams(M) {
-  const list = groupTeams(M);
-  $("#teams-hint").textContent = `${list.length} compositions distinctes. Les 40 plus jouées, avec le meilleur exemple connu.`;
-  $("#teams").innerHTML = list.slice(0, 40).map(teamBlock).join("") || `<p class="hint">Aucune équipe.</p>`;
+  if (M) { TMS.M = M; TMS.lim = 40; }
+  const by = $("#tm-sort").value, min = +$("#tm-min").value;
+  let list = groupTeams(TMS.M); const total = list.length;
+  list = list.filter(g => g.w + g.l >= min && (by !== "place" || g.place != null) && (by !== "elo" || g.elo > 0)).sort(TM_SORT[by][0]);
+  $("#teams-hint").textContent = `${total} compositions distinctes, ${list.length} avec au moins ${min} match${min > 1 ? "s" : ""}. Tri : ${TM_SORT[by][1]}. Exemple affiché : le meilleur résultat connu de la compo.`;
+  $("#teams").innerHTML = (list.slice(0, TMS.lim).map(teamBlock).join("") || `<p class="hint">Aucune équipe.</p>`)
+    + (list.length > TMS.lim ? `<div class="row" style="justify-content:center;margin-top:8px"><button class="btn ghost sm" id="tm-more">Voir ${Math.min(40, list.length - TMS.lim)} de plus (${list.length - TMS.lim} restantes)</button></div>` : "");
+  const more = $("#tm-more"); if (more) more.onclick = () => { TMS.lim += 40; renderTeams(); };
 }
+["#tm-sort", "#tm-min"].forEach(id => $(id).onchange = () => { TMS.lim = 40; renderTeams(); });
 document.addEventListener("click", e => {
   const c = e.target.closest("[data-copy]"); if (c) { navigator.clipboard.writeText(c.closest("details").querySelector("pre").textContent); c.textContent = "Copié ✓"; }
   const s = e.target.closest("[data-saveteam]"); if (s) { const t = T[+s.dataset.saveteam], nt = blankTeam();
