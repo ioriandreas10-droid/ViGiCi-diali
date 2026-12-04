@@ -520,7 +520,12 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadlin
         while True:
             if S["added"] >= max_replays or out_of_time():
                 return False, before
-            page = api.get("/search.json", {"format": fmt, **({"before": before} if before else {})}) or []
+            try:
+                page = api.get("/search.json", {"format": fmt, **({"before": before} if before else {})}) or []
+            except Exception as e:  # Showdown injoignable : on garde la position, la suite au prochain passage
+                log.warning("[Showdown] %s indisponible (%s) : reprise au prochain passage.", fmt, e)
+                S["failed"] = True
+                return False, before
             if not page:
                 return True, before
             batch, stop, todo = page[:50], False, []
@@ -583,7 +588,7 @@ def sync_showdown(con, formats, days, min_rating, max_replays, api: Api, deadlin
     for fmt in formats:
         S = st[fmt]
         kv_put(con, S["keys"]["gaps"], S["new_gaps"])
-        if S["prev"] is None or (not recent_only and not S["rescan"] and min_rating <= S["prev"]) or S["rescan_done"]:
+        if not S.get("failed") and (S["prev"] is None or (not recent_only and not S["rescan"] and min_rating <= S["prev"]) or S["rescan_done"]):
             kv_put(con, S["keys"]["rating"], min_rating)
         if S["added"] or S["known"]:
             log.info("[Showdown] %s : %d replays ajoutés, %d déjà en base ignorés%s.", fmt, S["added"], S["skipped"],
@@ -739,19 +744,43 @@ def sync_silph(con, api: Api):
         log.warning("[Silph] indisponible (%s) — on garde les dernières données.", e)
 
 
+MOVE_FLAGS = (("contact", 1), ("punch", 2), ("bite", 4), ("slicing", 8), ("pulse", 16), ("sound", 32), ("bullet", 128), ("wind", 256))
+
+
 def sync_pokedex(con, api: Api):
-    if not _stale(con, "sd_pokedex", 7):
-        return
-    try:
-        dex = api.get("/pokedex.json")
-        if dex:
-            slim = {k: {"num": v.get("num"), "name": v.get("name"), "types": v.get("types"),
-                        "bs": [v.get("baseStats", {}).get(s) for s in ("hp", "atk", "def", "spa", "spd", "spe")]}
-                    for k, v in dex.items() if isinstance(v, dict) and (v.get("num") or 0) > 0}
-            kv_put(con, "sd_pokedex", slim)
-            log.info("[Pokédex] %d espèces (types, stats de base).", len(slim))
-    except Exception as e:
-        log.warning("[Pokédex] indisponible (%s).", e)
+    """Pokédex Showdown (types, stats, poids) + drapeaux des attaques (contact, poing…, multi-coups) pour le calc."""
+    if _stale(con, "sd_pokedex2", 7):
+        try:
+            dex = api.get("/pokedex.json")
+            if dex:
+                slim = {k: {"num": v.get("num"), "name": v.get("name"), "types": v.get("types"), "w": v.get("weightkg"),
+                            "bs": [v.get("baseStats", {}).get(s) for s in ("hp", "atk", "def", "spa", "spd", "spe")]}
+                        for k, v in dex.items() if isinstance(v, dict) and (v.get("num") or 0) > 0}
+                kv_put(con, "sd_pokedex", slim)
+                kv_put(con, "sd_pokedex2", 1)
+                log.info("[Pokédex] %d espèces (types, stats de base, poids).", len(slim))
+        except Exception as e:
+            log.warning("[Pokédex] indisponible (%s).", e)
+    if _stale(con, "sd_moves", 7):
+        try:
+            mv = api.get("/moves.json")
+            if mv:
+                flags = {}
+                for v in mv.values():
+                    if not isinstance(v, dict) or not v.get("name") or v.get("category") == "Status":
+                        continue
+                    fl = v.get("flags") or {}
+                    mask = sum(b for f, b in MOVE_FLAGS if fl.get(f))
+                    if v.get("secondary") or v.get("secondaries"):
+                        mask |= 64
+                    mh = v.get("multihit")
+                    lo, hi = (mh if isinstance(mh, list) else [mh, mh]) if mh else (1, 1)
+                    if mask or hi > 1:
+                        flags[v["name"]] = [mask, lo, hi]
+                kv_put(con, "sd_moves", flags)
+                log.info("[Attaques] %d attaques offensives avec drapeaux (contact, poing, son…).", len(flags))
+        except Exception as e:
+            log.warning("[Attaques] drapeaux indisponibles (%s).", e)
 
 
 # Formes Silph (nom, form) -> clé espèce style Showdown
@@ -916,6 +945,8 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
                            "mates": conv(m.get("mates")), "ctr": conv(m.get("counters")), "beats": conv(m.get("beats")),
                            "mega": [[x.get("label"), x.get("stone"), x.get("types"), x.get("stats"), x.get("ability")]
                                     for x in m.get("mega") or []]})
+    weights = [(by_key.get(k) or {}).get("w") for k in sp_keys]
+    _, mvflags = kv_get(con, "sd_moves")
     for i, k in enumerate(sp_keys):  # types/stats des espèces absentes du ladder
         if i not in types and k in by_key:
             types[i], stats[i] = by_key[k]["types"], by_key[k]["bs"]
@@ -927,7 +958,7 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         "rid": rids,
         "ingame": {"at": at.strftime("%Y-%m-%d %H:%M UTC") if at else None, "mons": ingame},
         "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
-        "mvinfo": mvinfo, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
+        "mvinfo": mvinfo, "mvf": mvflags or {}, "spw": weights, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
         "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days or (utcnow() - since).days + 1,
                  "since": since.strftime("%Y-%m-%d"), "sdSince": sd_since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating,
                  "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
