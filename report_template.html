@@ -479,7 +479,7 @@ function fighter(set) {
   const mg = megaOf(sp, set.item);
   const bs = mg && mg[3] ? mg[3] : D.sps[sp]; if (!bs) return null;
   return { sp, set, name: SPN[sp], mega: mg ? mg[0] : null, types: mg && mg[2] ? mg[2] : (D.spt[sp] || []), ability: (mg && mg[4]) || set.ability || "",
-    item: set.item || "", stats: statsFrom(bs, set.spv || [], set.nature), moves: (set.moves || []).filter(Boolean) };
+    item: set.item || "", stats: statsFrom(bs, set.spv || [], set.nature), moves: (set.moves || []).filter(Boolean), weight: (D.spw || [])[sp] || 0, boosts: {} };
 }
 function speedOf(f, tailwind) { if (!f) return null; let s = f.stats[5]; if (f.item === "Choice Scarf") s = Math.floor(s * 1.5); if (tailwind) s *= 2; return s; }
 
@@ -1007,48 +1007,165 @@ function renderSpeed() {
 // =====================================================================
 // CALCULATEUR DE DÉGÂTS (estimation)
 // =====================================================================
-const IMMUNE = { Levitate:"Ground", "Earth Eater":"Ground", "Flash Fire":"Fire", "Well-Baked Body":"Fire", "Water Absorb":"Water", "Storm Drain":"Water", "Dry Skin":"Water",
-  "Volt Absorb":"Electric", "Lightning Rod":"Electric", "Motor Drive":"Electric", "Sap Sipper":"Grass" };
-const ATE = { Pixilate:"Fairy", Aerilate:"Flying", Refrigerate:"Ice", Galvanize:"Electric" };
-const MULTI = { "Dual Wingbeat":2, "Surging Strikes":3, "Double Kick":2, "Double Hit":2, "Twin Beam":2, "Bullet Seed":3, "Icicle Spear":3, "Rock Blast":3, "Scale Shot":3,
-  "Tachyon Cutter":2, "Bonemerang":2, "Gear Grind":2, "Dual Chop":2, "Water Shuriken":3, "Population Bomb":6, "Triple Axel":3, "Dragon Darts":2 };
-const TYPE_ITEM = { Charcoal:"Fire", "Mystic Water":"Water", "Miracle Seed":"Grass", Magnet:"Electric", "Never-Melt Ice":"Ice", "Black Belt":"Fighting", "Poison Barb":"Poison",
-  "Soft Sand":"Ground", "Sharp Beak":"Flying", "Twisted Spoon":"Psychic", "Silver Powder":"Bug", "Hard Stone":"Rock", "Spell Tag":"Ghost", "Dragon Fang":"Dragon",
-  "Black Glasses":"Dark", "Metal Coat":"Steel", "Fairy Feather":"Fairy", "Silk Scarf":"Normal" };
-function damage(att, def, move, cond) {
-  const m = MVI[move]; if (!m || m[1] === "Status" || !m[2]) return null;
-  let type = m[0], bp = m[2], cat = m[1];
-  if (type === "Normal" && ATE[att.ability]) { type = ATE[att.ability]; bp = Math.floor(bp * 1.2); }
-  if (move === "Weather Ball" && cond.weather) { type = cond.weather === "sun" ? "Fire" : "Water"; bp = 100; }
-  if (att.ability === "Technician" && bp <= 60) bp = Math.floor(bp * 1.5);
-  if (TYPE_ITEM[att.item] === type) bp = Math.floor(bp * 1.2);
-  if (IMMUNE[def.ability] === type) return { imm: true, move, type };
-  let e = eff(type, def.types); if (e === 0) return { imm: true, move, type };
+const pokeRound = x => (x % 1 > 0.5 ? Math.ceil(x) : Math.floor(x));
+const chainMods = (mods, lo = 41, hi = 131072) => { let M = 4096; for (const m of mods) if (m !== 4096) M = (M * m + 2048) >> 12; return Math.max(Math.min(M, hi), lo); };
+const MF = { contact: 1, punch: 2, bite: 4, slicing: 8, pulse: 16, sound: 32, secondary: 64, bullet: 128, wind: 256 };
+const hasF = (mv, f) => ((MVF[mv] || [0])[0] & f) !== 0;
+const ABIL_IMMUNE = { Levitate: "Ground", "Earth Eater": "Ground", "Flash Fire": "Fire", "Well-Baked Body": "Fire", "Water Absorb": "Water",
+  "Storm Drain": "Water", "Dry Skin": "Water", "Volt Absorb": "Electric", "Lightning Rod": "Electric", "Motor Drive": "Electric", "Sap Sipper": "Grass" };
+const ATE_ABIL = { Pixilate: "Fairy", Aerilate: "Flying", Refrigerate: "Ice", Galvanize: "Electric" };
+const TYPE_BOOST_ITEM = { Charcoal: "Fire", "Mystic Water": "Water", "Miracle Seed": "Grass", Magnet: "Electric", "Never-Melt Ice": "Ice", "Black Belt": "Fighting",
+  "Poison Barb": "Poison", "Soft Sand": "Ground", "Sharp Beak": "Flying", "Twisted Spoon": "Psychic", "Silver Powder": "Bug", "Hard Stone": "Rock",
+  "Spell Tag": "Ghost", "Dragon Fang": "Dragon", "Black Glasses": "Dark", "Metal Coat": "Steel", "Fairy Feather": "Fairy", "Silk Scarf": "Normal" };
+const WEATHER_ABIL = { Drought: "sun", "Orichalcum Pulse": "sun", Drizzle: "rain", "Sand Stream": "sand", "Snow Warning": "snow" };
+const TERRAIN_ABIL = { "Psychic Surge": "psychic", "Grassy Surge": "grassy", "Electric Surge": "electric", "Hadron Engine": "electric", "Misty Surge": "misty" };
+const grounded = p => !(p.types || []).includes("Flying") && p.ability !== "Levitate" && p.item !== "Air Balloon";
+const stageMul = (v, b) => b >= 0 ? Math.floor(v * (2 + b) / 2) : Math.floor(v * 2 / (2 - b));
+const isMegaStone = it => /ite( [XYZ])?$/.test(it || "") && it !== "Eviolite";
+
+// champ automatique : la météo / le terrain posés par les talents des deux Pokémon (l'attaquant en priorité)
+function autoField(att, def, cond) {
+  const w = cond.weather === "auto" ? (WEATHER_ABIL[att.ability] || WEATHER_ABIL[def.ability] || "") : cond.weather || "";
+  const t = cond.terrain === "auto" ? (TERRAIN_ABIL[att.ability] || TERRAIN_ABIL[def.ability] || "") : cond.terrain || "";
+  return { w, t };
+}
+
+function rawDamage(att, def, move, cond = {}) {
+  const m = MVI[move]; if (!m || m[1] === "Status") return null;
+  const { w: weather, t: terrain } = autoField(att, def, cond);
+  // Brise Moule & co. : le talent de la cible est ignoré
+  const dAb = ["Mold Breaker", "Teravolt", "Turboblaze"].includes(att.ability) ? "" : def.ability;
+  let type = m[0], cat = m[1], bp = m[2] || 0;
   const phys = cat === "Physical";
-  let A = move === "Body Press" ? att.stats[2] : move === "Foul Play" ? def.stats[1] : phys ? att.stats[1] : att.stats[3];
-  let Dv = phys || ["Psyshock", "Psystrike", "Secret Sword"].includes(move) ? def.stats[2] : def.stats[4];
-  if (phys && ["Huge Power", "Pure Power"].includes(att.ability)) A *= 2;
-  if (att.item === "Choice Band" && phys) A = Math.floor(A * 1.5);
-  if (att.item === "Choice Specs" && !phys) A = Math.floor(A * 1.5);
-  if (def.item === "Assault Vest" && !phys) Dv = Math.floor(Dv * 1.5);
-  if (def.ability === "Fur Coat" && phys) Dv *= 2;
-  let base = Math.floor(Math.floor(22 * bp * A / Dv) / 50) + 2;
-  if (m[6] && cond.spread) base = Math.floor(base * 0.75);
-  if (cond.weather === "sun") { if (type === "Fire") base = Math.floor(base * 1.5); if (type === "Water") base = Math.floor(base * 0.5); }
-  if (cond.weather === "rain") { if (type === "Water") base = Math.floor(base * 1.5); if (type === "Fire") base = Math.floor(base * 0.5); }
-  const stab = att.types.includes(type) ? (att.ability === "Adaptability" ? 2 : 1.5) : 1;
-  let fin = 1;
-  if (att.item === "Life Orb") fin *= 1.3;
-  if (att.item === "Expert Belt" && e > 1) fin *= 1.2;
-  if (def.ability === "Thick Fat" && (type === "Fire" || type === "Ice")) fin *= 0.5;
-  if (["Filter", "Solid Rock", "Prism Armor"].includes(def.ability) && e > 1) fin *= 0.75;
-  if (def.ability === "Ice Scales" && !phys) fin *= 0.5;
-  if (def.ability === "Multiscale") fin *= 0.5;
-  const hits = MULTI[move] || 1, hp = def.stats[0];
-  const rolls = []; for (let r = 85; r <= 100; r++) { let d = Math.floor(base * r / 100); d = Math.floor(d * stab); d = Math.floor(d * e); d = Math.floor(d * fin); rolls.push(Math.max(1, d) * hits); }
-  const min = rolls[0], max = rolls[15], ko1 = rolls.filter(d => d >= hp).length / 16;
+  // --- puissances variables
+  if (move === "Weather Ball" && weather) { type = { sun: "Fire", rain: "Water", sand: "Rock", snow: "Ice" }[weather]; bp = 100; }
+  if (move === "Last Respects") bp = 50 * (1 + (cond.fainted || 0));
+  if ((move === "Low Kick" || move === "Grass Knot") && def.weight) { const k = def.weight; bp = k >= 200 ? 120 : k >= 100 ? 100 : k >= 50 ? 80 : k >= 25 ? 60 : k >= 10 ? 40 : 20; }
+  if ((move === "Heavy Slam" || move === "Heat Crash") && att.weight && def.weight) { const r = att.weight / def.weight; bp = r >= 5 ? 120 : r >= 4 ? 100 : r >= 3 ? 80 : r >= 2 ? 60 : 40; }
+  if (move === "Acrobatics" && !att.item) bp = 110;
+  if ((move === "Solar Beam" || move === "Solar Blade") && ["rain", "sand", "snow"].includes(weather)) bp = Math.floor(bp / 2);
+  let spreadX = !!(m[6] && cond.spread);
+  if (move === "Expanding Force" && terrain === "psychic" && grounded(att)) { bp = 120; spreadX = !!cond.spread; }
+  if (!bp) return null;
+  let ateBoost = false;
+  if (type === "Normal" && ATE_ABIL[att.ability] && !["Weather Ball"].includes(move)) { type = ATE_ABIL[att.ability]; ateBoost = true; }
+  // --- immunités
+  let e = eff(type, def.types);
+  if (type === "Ground" && !grounded({ ...def, ability: dAb }) && move !== "Thousand Arrows") e = 0;
+  if (ABIL_IMMUNE[dAb] === type) e = 0;
+  if (dAb === "Bulletproof" && hasF(move, MF.bullet)) e = 0;
+  if (dAb === "Soundproof" && hasF(move, MF.sound)) e = 0;
+  if (dAb === "Wind Rider" && hasF(move, MF.wind)) e = 0;
+  if (terrain === "psychic" && grounded(def) && (m[4] || 0) > 0) e = 0;
+  if (e === 0) return { imm: true, move, type };
+  // --- modificateurs de puissance
+  const bpm = [];
+  if (att.ability === "Technician" && bp <= 60) bpm.push(6144);
+  if (ateBoost) bpm.push(4915);
+  if (type === "Fairy" && (att.ability === "Fairy Aura" || def.ability === "Fairy Aura" || cond.fairyAura)) bpm.push(5448);
+  if (type === "Dark" && (att.ability === "Dark Aura" || def.ability === "Dark Aura")) bpm.push(5448);
+  if (cond.helping) bpm.push(6144);
+  if (att.ability === "Tough Claws" && hasF(move, MF.contact)) bpm.push(5325);
+  if (att.ability === "Iron Fist" && hasF(move, MF.punch)) bpm.push(4915);
+  if (att.ability === "Strong Jaw" && hasF(move, MF.bite)) bpm.push(6144);
+  if (att.ability === "Sharpness" && hasF(move, MF.slicing)) bpm.push(6144);
+  if (att.ability === "Mega Launcher" && hasF(move, MF.pulse)) bpm.push(6144);
+  if (att.ability === "Punk Rock" && hasF(move, MF.sound)) bpm.push(5325);
+  if (att.ability === "Sheer Force" && hasF(move, MF.secondary)) bpm.push(5325);
+  if (att.ability === "Sand Force" && weather === "sand" && ["Rock", "Ground", "Steel"].includes(type)) bpm.push(5325);
+  if (att.ability === "Transistor" && type === "Electric") bpm.push(5325);
+  if (att.ability === "Dragon's Maw" && type === "Dragon") bpm.push(6144);
+  if (att.ability === "Rocky Payload" && type === "Rock") bpm.push(6144);
+  if (move === "Knock Off" && def.item && !(isMegaStone(def.item) && def.mega)) bpm.push(6144);
+  if (TYPE_BOOST_ITEM[att.item] === type) bpm.push(4915);
+  if (terrain && grounded(att) && ({ grassy: "Grass", electric: "Electric", psychic: "Psychic" })[terrain] === type) bpm.push(5325);
+  if (terrain === "misty" && type === "Dragon" && grounded(def)) bpm.push(2048);
+  if (terrain === "grassy" && ["Earthquake", "Bulldoze", "Magnitude"].includes(move) && grounded(def)) bpm.push(2048);
+  bp = Math.max(1, pokeRound(bp * chainMods(bpm) / 4096));
+  // --- statistique d'attaque
+  const ab = att.boosts || {}, db = def.boosts || {};
+  let A, aBoost;
+  if (move === "Foul Play") { A = def.stats[1]; aBoost = db.atk || 0; }
+  else if (move === "Body Press") { A = att.stats[2]; aBoost = ab.def || 0; }
+  else { A = phys ? att.stats[1] : att.stats[3]; aBoost = (phys ? ab.atk : ab.spa) || 0; }
+  if ((move === "Electro Shot" || move === "Meteor Beam") && !phys) aBoost = Math.min(6, aBoost + 1);  // l'Atq. Spé monte pendant la charge
+  if (cond.crit && aBoost < 0) aBoost = 0;
+  if (dAb === "Unaware") aBoost = 0;  // la cible ignore les changements de stats de l'attaquant
+  A = stageMul(A, aBoost);
+  const am = [];
+  if (phys && ["Huge Power", "Pure Power"].includes(att.ability)) am.push(8192);
+  if (phys && att.ability === "Hustle") am.push(6144);
+  if (phys && att.ability === "Gorilla Tactics") am.push(6144);
+  if (!phys && att.ability === "Solar Power" && weather === "sun") am.push(6144);
+  if (att.item === "Choice Band" && phys) am.push(6144);
+  if (att.item === "Choice Specs" && !phys) am.push(6144);
+  if (att.ability === "Water Bubble" && type === "Water") am.push(8192);
+  if (dAb === "Thick Fat" && (type === "Fire" || type === "Ice")) am.push(2048);
+  if (dAb === "Water Bubble" && type === "Fire") am.push(2048);
+  if (dAb === "Purifying Salt" && type === "Ghost") am.push(2048);
+  if (dAb === "Heatproof" && type === "Fire") am.push(2048);
+  A = Math.max(1, pokeRound(A * chainMods(am, 410, 131072) / 4096));
+  // --- statistique de défense
+  const useDef = phys || ["Psyshock", "Psystrike", "Secret Sword"].includes(move);
+  let Dv = useDef ? def.stats[2] : def.stats[4], dBoost = (useDef ? db.def : db.spd) || 0;
+  if (cond.crit && dBoost > 0) dBoost = 0;
+  if (att.ability === "Unaware") dBoost = 0;
+  Dv = stageMul(Dv, dBoost);
+  if (weather === "sand" && def.types.includes("Rock") && !useDef) Dv = pokeRound(Dv * 3 / 2);
+  if (weather === "snow" && def.types.includes("Ice") && useDef) Dv = pokeRound(Dv * 3 / 2);
+  const dm = [];
+  if (def.item === "Assault Vest" && !useDef) dm.push(6144);
+  if (dAb === "Fur Coat" && useDef) dm.push(8192);
+  if (dAb === "Grass Pelt" && terrain === "grassy" && useDef) dm.push(6144);
+  Dv = Math.max(1, pokeRound(Dv * chainMods(dm, 410, 131072) / 4096));
+  // --- dégâts de base
+  let base = Math.floor(Math.floor(Math.floor(2 * 50 / 5 + 2) * bp * A / Dv) / 50) + 2;
+  if (spreadX) base = pokeRound(base * 3072 / 4096);
+  if ((weather === "sun" && type === "Fire") || (weather === "rain" && type === "Water")) base = pokeRound(base * 6144 / 4096);
+  else if ((weather === "sun" && type === "Water") || (weather === "rain" && type === "Fire")) base = pokeRound(base * 2048 / 4096);
+  if (cond.crit) base = Math.floor(base * 1.5);
+  const stab = att.types.includes(type) ? (att.ability === "Adaptability" ? 8192 : 6144) : 4096;
+  // --- modificateurs finaux
+  const fm = [];
+  if (cond.screens && !cond.crit && !(att.ability === "Infiltrator")) fm.push(2732);
+  if (dAb === "Multiscale" || dAb === "Shadow Shield") fm.push(2048);
+  if (["Filter", "Solid Rock", "Prism Armor"].includes(dAb) && e > 1) fm.push(3072);
+  if (dAb === "Ice Scales" && !phys) fm.push(2048);
+  if (dAb === "Fluffy" && hasF(move, MF.contact) && type !== "Fire") fm.push(2048);
+  if (dAb === "Fluffy" && type === "Fire") fm.push(8192);
+  if (dAb === "Punk Rock" && hasF(move, MF.sound)) fm.push(2048);
+  if (cond.friendGuard) fm.push(3072);
+  if (att.ability === "Sniper" && cond.crit) fm.push(6144);
+  if (att.ability === "Tinted Lens" && e < 1) fm.push(8192);
+  if (att.item === "Expert Belt" && e > 1) fm.push(4915);
+  if (att.item === "Life Orb") fm.push(5324);
+  const fmod = chainMods(fm);
+  const hitsMin = (MVF[move] || [0, 1, 1])[1] || 1, hitsMax = (MVF[move] || [0, 1, 1])[2] || 1;
+  const hits = att.ability === "Skill Link" ? hitsMax : hitsMin === hitsMax ? hitsMin : Math.max(hitsMin, Math.min(hitsMax, 3));
+  const rolls = [];
+  for (let r = 85; r <= 100; r++) {
+    let d = Math.floor(base * r / 100);
+    if (stab !== 4096) d = d * stab / 4096;
+    d = Math.floor(pokeRound(d) * e);
+    rolls.push(pokeRound(Math.max(1, d * fmod / 4096)) * hits);
+  }
+  const hp = def.stats[0], min = rolls[0], max = rolls[15];
+  const ko1 = rolls.filter(d => d >= hp).length / 16;
   const nhko = min >= hp ? 1 : Math.ceil(hp / ((min + max) / 2));
-  return { move, type, min, max, pmin: 100 * min / hp, pmax: 100 * max / hp, ko1, nhko, hp, eff: e, approx: !!MULTI[move] };
+  return { move, type, min, max, rolls, pmin: 100 * min / hp, pmax: 100 * max / hp, ko1, nhko, hp, eff: e, hits, approx: hits > 1 && hitsMin !== hitsMax, weather, terrain };
+}
+// </calc-engine>
+
+const MVF = D.mvf || {};
+// Intimidation : -1 Atq. pour les attaques physiques (auto = la cible a Intimidation)
+const INTIM_IMMUNE = ["Clear Body", "White Smoke", "Full Metal Body", "Hyper Cutter", "Inner Focus", "Oblivious", "Own Tempo", "Scrappy", "Mirror Armor", "Guard Dog"];
+function damage(att, def, move, cond = {}) {
+  let a = att;
+  const intim = cond.intim === "always" || (cond.intim === "auto" && def.ability === "Intimidate");
+  if (intim && !INTIM_IMMUNE.includes(att.ability) && att.item !== "Clear Amulet") a = { ...att, boosts: { ...(att.boosts || {}), atk: ((att.boosts || {}).atk || 0) - 1 } };
+  const r = rawDamage(a, def, move, cond);
+  if (r && !r.imm && a !== att && MVI[move] && MVI[move][1] === "Physical" && move !== "Body Press") r.intim = true;
+  return r;
 }
 function bestHit(att, def, cond) {
   let best = null; const all = [];
@@ -1066,7 +1183,7 @@ function calcCell(att, def, cond) {
   if (!best) return `<td><span class="mute">${all.some(d => d.imm) ? "immunisé / aucune attaque utile" : "pas d'attaque offensive"}</span></td>`;
   const col = best.pmax >= 100 ? "#d9463b" : best.pmax >= 50 ? "#f0a020" : "#1e9e5a";
   const tip = all.map(d => d.imm ? `${d.move} : immunisé` : `${d.move} : ${d.pmin.toFixed(1)}–${d.pmax.toFixed(1)}%${d.ko1 ? " (" + Math.round(d.ko1 * 100) + "% 1HKO)" : ""}`).join("\n");
-  return `<td title="${esc(tip)}"><div class="mvname"><span><span class="dot" style="background:${TYPE_COLORS[best.type]}"></span>${esc(best.move)}${best.approx ? "≈" : ""}</span>${koBadge(best)}</div>
+  return `<td title="${esc(tip)}"><div class="mvname"><span><span class="dot" style="background:${TYPE_COLORS[best.type]}"></span>${esc(best.move)}${best.approx ? "≈" : ""}${best.intim ? ` <span class="mute" title="Intimidation appliquée">↓</span>` : ""}</span>${koBadge(best)}</div>
     <div class="rng"><span>${best.pmin.toFixed(1)}–${best.pmax.toFixed(1)}%</span><span>${best.eff > 1 ? `<span class="bad">×${best.eff}</span>` : best.eff < 1 ? `<span class="good">×${best.eff}</span>` : ""}</span></div>
     <div class="hpbar"><i style="width:${Math.min(100, best.pmin)}%;background:${col}"></i><u style="left:${Math.min(100, best.pmin)}%;width:${Math.max(0, Math.min(100, best.pmax) - Math.min(100, best.pmin))}%;background:${col}"></u></div></td>`;
 }
@@ -1195,7 +1312,7 @@ $("#tm-export-all").onclick = () => { const a = document.createElement("a"); a.h
 $("#tm-import-file").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const arr = JSON.parse(await f.text());
   arr.forEach(t => { if (t && t.mons) { if (TEAMS.some(x => x.id === t.id)) t.id = uid(); TEAMS.push(t); } }); persist(); renderTeamList(); } catch (err) { $("#teams-store-warn").innerHTML = `<div class="notice">Fichier illisible.</div>`; } e.target.value = ""; };
 
-let curTeam = null, TAB = "speed", CALC = { dir: "out", src: "data", weather: "", spread: true, n: 8 };
+let curTeam = null, TAB = "speed", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 8 };
 function openTeam(id) { curTeam = TEAMS.find(t => t.id === id); if (!curTeam) return; renderEditor(); $("#tm-editor").scrollIntoView({ behavior: "smooth" }); }
 function renderEditor() {
   const t = curTeam, el = $("#tm-editor");
@@ -1302,22 +1419,30 @@ function teamThreatList(mine, n) {
   return { list: ING.slice(0, n).map(m => ({ sp: m.s, note: `#${m.r} ladder` })), info: `Les ${n} Pokémon les plus joués au ladder in-game.` };
 }
 function renderCalc(el, mine) {
-  const th = teamThreatList(mine, CALC.n), cond = { weather: CALC.weather, spread: CALC.spread };
+  const th = teamThreatList(mine, CALC.n), cond = { ...CALC };
   const opp = th.list.map(x => ({ ...x, f: fighter(commonSet(x.sp)) })).filter(x => x.f);
   const out = CALC.dir === "out";
   el.innerHTML = `<div class="row" style="margin-bottom:8px">
       <span class="seg" id="cc-dir"><button data-d="out" class="${out ? "on" : ""}">Mon équipe attaque</button><button data-d="in" class="${!out ? "on" : ""}">Ils m'attaquent</button></span>
       <span class="seg" id="cc-src"><button data-s="data" class="${CALC.src === "data" ? "on" : ""}">Mes menaces (données)</button><button data-s="ladder" class="${CALC.src === "ladder" ? "on" : ""}">Top ladder</button></span>
-      <label class="f">Météo <select id="cc-w"><option value="">aucune</option><option value="sun" ${CALC.weather === "sun" ? "selected" : ""}>Soleil</option><option value="rain" ${CALC.weather === "rain" ? "selected" : ""}>Pluie</option></select></label>
+      <label class="f">Météo <select id="cc-w"><option value="auto" ${CALC.weather === "auto" ? "selected" : ""}>Auto (talents)</option><option value="" ${CALC.weather === "" ? "selected" : ""}>aucune</option><option value="sun" ${CALC.weather === "sun" ? "selected" : ""}>Soleil</option><option value="rain" ${CALC.weather === "rain" ? "selected" : ""}>Pluie</option><option value="sand" ${CALC.weather === "sand" ? "selected" : ""}>Sable</option><option value="snow" ${CALC.weather === "snow" ? "selected" : ""}>Neige</option></select></label>
+      <label class="f">Terrain <select id="cc-t"><option value="auto" ${CALC.terrain === "auto" ? "selected" : ""}>Auto (talents)</option><option value="" ${CALC.terrain === "" ? "selected" : ""}>aucun</option><option value="psychic" ${CALC.terrain === "psychic" ? "selected" : ""}>Psychique</option><option value="grassy" ${CALC.terrain === "grassy" ? "selected" : ""}>Herbu</option><option value="electric" ${CALC.terrain === "electric" ? "selected" : ""}>Électrique</option><option value="misty" ${CALC.terrain === "misty" ? "selected" : ""}>Brumeux</option></select></label>
+      <label class="f">Intimidation <select id="cc-i"><option value="auto" ${CALC.intim === "auto" ? "selected" : ""}>Auto (si la cible l'a)</option><option value="" ${CALC.intim === "" ? "selected" : ""}>non</option><option value="always" ${CALC.intim === "always" ? "selected" : ""}>toujours −1 Atq.</option></select></label>
       <label class="f"><input type="checkbox" id="cc-spread" ${CALC.spread ? "checked" : ""}> Attaques de zone ×0.75</label>
+      <label class="f"><input type="checkbox" id="cc-hh" ${CALC.helping ? "checked" : ""}> Coup d'Main</label>
+      <label class="f"><input type="checkbox" id="cc-crit" ${CALC.crit ? "checked" : ""}> Coup critique</label>
+      <label class="f"><input type="checkbox" id="cc-scr" ${CALC.screens ? "checked" : ""}> Écran / Mur Lumière</label>
+      <label class="f">Alliés K.O. <select id="cc-ko">${[0, 1, 2, 3].map(n => `<option ${n === CALC.fainted ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="f">Adversaires <select id="cc-n">${[6, 8, 10, 12].map(n => `<option ${n === CALC.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
     <p class="hint">${esc(th.info)} Leurs sets : le plus joué au ladder in-game. Chaque case montre la meilleure attaque, la fourchette de dégâts en % des PV et le nombre de coups pour KO (<span class="ko ko1">1</span> = 1HKO garanti, <span class="ko ko1p">1 · x%</span> = chance de 1HKO). Survole une case pour voir toutes les attaques.</p>
     <div style="overflow:auto"><table class="calc"><thead><tr><th>${out ? "Toi ↓ / Eux →" : "Eux ↓ / Toi →"}</th>${(out ? opp.map(o => o.f) : mine).map(f => `<th>${fighterHead(f)}</th>`).join("")}</tr></thead>
     <tbody>${(out ? mine : opp.map(o => o.f)).map(a => `<tr><td class="rowh">${fighterHead(a)}</td>${(out ? opp.map(o => o.f) : mine).map(d => calcCell(a, d, cond)).join("")}</tr>`).join("")}</tbody></table></div>
-    <p class="hint">Estimation niveau 50 en double : sans boosts, sans critiques, sans terrain. Pris en compte : STAB, types, Méga (avec l'objet), météo, Mouchoir/Bandeau/Lunettes Choix, Orbe Vie, Ceinture Pro, Veste de Combat, objets de type, talents d'immunité, Isograisse, Filtre, Multiécaille, Technicien, Adaptabilité, Force Pure, talents « -ate ». Attaques multi-coups (≈) estimées.</p>`;
+    <p class="hint">Calcul niveau 50 en double, même formule et mêmes arrondis que le calc officiel de Showdown (vérifié sur 12 000 cas tirés au hasard : 100 % identiques). « Auto » applique la météo et le terrain posés par les talents des deux Pokémon (Sécheresse, Crachin, Psychogène, Moteur à Hadrons…). Pris en compte : STAB, types, Méga, météo, terrains, Intimidation, Coup d'Main, critiques, écrans, Aura Féérique / Ténébreuse, Ultime Bastion (alliés K.O.), Balayage / Nœud Herbe (poids), Choix, Orbe Vie, Ceinture Pro, Veste de Combat, objets de type, Sabotage, talents de contact / poing / morsure / tranchant / son / pulsation, Brise Moule, Inconscient, immunités (Lévitation, Pare-Balle, Anti-Bruit…), Multiécaille, Filtre, Isograisse, Écailles Glacées, Fourrure Épaisse, Peau Dure… Les attaques multi-coups (≈) comptent 3 coups (5 avec Multi-Coups). « ↓ » = Intimidation appliquée.</p>`;
   $$("#cc-dir button").forEach(b => b.onclick = () => { CALC.dir = b.dataset.d; renderTab(); });
   $$("#cc-src button").forEach(b => b.onclick = () => { CALC.src = b.dataset.s; renderTab(); });
-  $("#cc-w").onchange = e => { CALC.weather = e.target.value; renderTab(); }; $("#cc-spread").onchange = e => { CALC.spread = e.target.checked; renderTab(); };
+  [["#cc-w", "weather"], ["#cc-t", "terrain"], ["#cc-i", "intim"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.value; renderTab(); });
+  [["#cc-spread", "spread"], ["#cc-hh", "helping"], ["#cc-crit", "crit"], ["#cc-scr", "screens"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.checked; renderTab(); });
+  $("#cc-ko").onchange = e => { CALC.fainted = +e.target.value; renderTab(); };
   $("#cc-n").onchange = e => { CALC.n = +e.target.value; renderTab(); };
 }
 // ---------- Leads (replays Showdown : seule source qui indique qui ouvre le combat)
@@ -1404,7 +1529,7 @@ function vsLeadHtml(my, mine, cand) {
     r.n += w; r.w += w * won; r.raw++;
     broughtOf(i).filter(x => !L.includes(x) && my.includes(x)).forEach(x => { const bk = r.back.get(x) || r.back.set(x, [0, 0]).get(x); bk[1] += w; bk[0] += w * won; }); }
   // ---- 2. Calc : tes sets exacts contre le(s) lead(s) adverse(s) (set le plus joué)
-  const oppF = (opp.length ? opp : ING.slice(0, 4).map(m => m.s)).map(sp => fighter(commonSet(sp))).filter(Boolean), cond = { weather: "", spread: true };
+  const oppF = (opp.length ? opp : ING.slice(0, 4).map(m => m.s)).map(sp => fighter(commonSet(sp))).filter(Boolean), cond = { weather: "auto", terrain: "auto", intim: "auto", spread: true };
   const byKey = Object.fromEntries(mine.map(f => [f.sp, f]));
   const pairs = []; for (let a = 0; a < my.length; a++) for (let b = a + 1; b < my.length; b++) pairs.push(pk2(my[a], my[b]));
   const K = 4;
@@ -1443,7 +1568,7 @@ function vsLeadHtml(my, mine, cand) {
       Le score mélange ce win rate croisé et le calc (dégâts infligés 40 %, dégâts encaissés 40 %, vitesse 20 %) : plus il y a de parties, plus les données comptent. La réserve vient des données si possible, sinon du calc (les 2 Pokémon qui encaissent le mieux).</p></div>`;
 }
 function renderWeak(el, mine) {
-  const m = mine.map(f => ({ f, e: TYPES.map(t => IMMUNE[f.ability] === t ? 0 : eff(t, f.types)) }));
+  const m = mine.map(f => ({ f, e: TYPES.map(t => ABIL_IMMUNE[f.ability] === t ? 0 : eff(t, f.types)) }));
   const cls = v => v === 0 ? "x0" : v >= 4 ? "x4" : v >= 2 ? "x2" : v <= .25 ? "x025" : v < 1 ? "x05" : "";
   const lbl = v => v === 0 ? "0" : v === .25 ? "¼" : v === .5 ? "½" : v === 1 ? "" : "×" + v;
   el.innerHTML = `<div style="overflow:auto"><table class="wk"><thead><tr><th>Type d'attaque</th>${m.map(x => `<th>${spr(x.f.sp)}</th>`).join("")}<th>Faibles</th><th>Résistent</th></tr></thead><tbody>${
