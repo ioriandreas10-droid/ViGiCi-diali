@@ -836,7 +836,7 @@ class Dict:
 
 
 def build_payload(con, days: int | None = None, all_formats: bool = False, since_s: str | None = None, sd_min_rating: int = 0,
-                  sd_days: int | None = None, sd_unrated: bool = False) -> dict:
+                  sd_days: int | None = None, sd_unrated: bool = False, sd_min_rating_new: int = 1150) -> dict:
     since = utcnow() - timedelta(days=days) if days else since_date(since_s)
     sd_since = max(since, utcnow() - timedelta(days=sd_days)) if sd_days else since
     rids: list[str] = []
@@ -897,12 +897,19 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
     # parties non classées : seulement les tournois Smogon (« smogtours ») par défaut, les autres sont surtout
     # des défis amicaux en Bo3 (très nombreux) ; --sd-unrated pour toutes les inclure
     unrated = "COALESCE(rating, 0) = 0" if sd_unrated else "(COALESCE(rating, 0) = 0 AND id LIKE 'smogtours-%')"
+    # nouvelle régulation (moins de 30 jours) : le ladder vient d'être remis à zéro, presque personne n'est encore
+    # au-dessus de 1400 -> seuil plus bas (--sd-min-rating-new) pour ses parties
+    reg_start = datetime.strptime(REGULATIONS[-1][0], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    new_ts = reg_start.timestamp() if utcnow() - reg_start < timedelta(days=30) else float("inf")
+    new_tag = "reg" + REGULATIONS[-1][1].replace("-", "").lower()  # « regmd »
+    lo_rating = min(sd_min_rating, sd_min_rating_new) if new_ts != float("inf") else sd_min_rating
     cond = f"uploadtime >= ? AND ({unrated} OR rating >= ?)"
-    reps = list(con.execute(f"SELECT * FROM replays WHERE {cond} ORDER BY uploadtime", (sd_since.timestamp(), sd_min_rating)))
+    reps = [r for r in con.execute(f"SELECT * FROM replays WHERE {cond} ORDER BY uploadtime", (sd_since.timestamp(), lo_rating))
+            if not r["rating"] or r["rating"] >= (sd_min_rating_new if r["uploadtime"] >= new_ts and new_tag in (r["format"] or "") else sd_min_rating)]
     rt = defaultdict(lambda: defaultdict(list))
     for m in con.execute("SELECT rt.* FROM replay_teams rt JOIN replays r ON r.id = rt.replay_id "
                          "WHERE r.uploadtime >= ? AND (" + unrated.replace("rating", "r.rating").replace("id LIKE", "r.id LIKE") + " OR r.rating >= ?) ORDER BY rt.slot",
-                         (sd_since.timestamp(), sd_min_rating)):
+                         (sd_since.timestamp(), lo_rating)):
         rt[m["replay_id"]][m["side"]].append(m)
     for r in reps:
         sides = rt.get(r["id"])
@@ -960,7 +967,7 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
         "mvinfo": mvinfo, "mvf": mvflags or {}, "spw": weights, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
         "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days or (utcnow() - since).days + 1,
-                 "since": since.strftime("%Y-%m-%d"), "sdSince": sd_since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating,
+                 "since": since.strftime("%Y-%m-%d"), "sdSince": sd_since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating, "sdMinRatingNew": sd_min_rating_new if new_ts != float("inf") else None, "newReg": REGULATIONS[-1][1],
                  "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
         "sp": [[k, n] for k, n in zip(sp_keys, SP.names)], "mv": MV.names, "it": IT.names, "ab": AB.names,
         "na": NA.names, "fm": FM.names, "ev": events, "teams": teams, "games": games,
@@ -1010,7 +1017,7 @@ def cmd_sync(a):
 
 def cmd_report(a):
     con = connect(a.db)
-    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating, a.sd_days, a.sd_unrated)
+    data = build_payload(con, a.days, a.all_formats, a.since, a.sd_min_rating, a.sd_days, a.sd_unrated, a.sd_min_rating_new)
     if not data["teams"]:
         sys.exit("Aucune équipe en base pour cette période. Lance d'abord `sync`.")
     tpl = Path(__file__).with_name("report_template.html").read_text(encoding="utf-8")
@@ -1069,6 +1076,8 @@ def main(argv=None):
     r.add_argument("--since", default=MC_START, help=f"données incluses depuis cette date (défaut {MC_START})")
     r.add_argument("--days", type=int, default=None, help="alternative à --since : derniers N jours")
     r.add_argument("--sd-min-rating", type=int, default=1400, help="Showdown : Elo mini inclus dans le rapport (défaut 1400)")
+    r.add_argument("--sd-min-rating-new", type=int, default=1150,
+                   help="Showdown : Elo mini pendant les 30 premiers jours d'une régulation, le temps que le ladder se remplisse (défaut 1150)")
     r.add_argument("--sd-unrated", action="store_true", help="Showdown : inclure toutes les parties non classées (défis Bo3…), pas seulement les tournois Smogon")
     r.add_argument("--sd-days", type=int, default=30, help="Showdown : derniers N jours inclus dans le rapport (défaut 30 ; 0 = toute la période)")
     r.add_argument("--out", default="report.html")
