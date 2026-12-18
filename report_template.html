@@ -681,6 +681,13 @@ function run() {
   renderSets(M); renderTeams(M); renderThreats(M, baseWr);
 }
 
+// critère pour filtrer les spreads : objet Choix choisi, sinon la 1re attaque offensive exigée
+function selFocus(s) {
+  const it = s.it >= 0 ? D.it[s.it] : "";
+  if (/^Choice /.test(it)) return { k: "it", n: it };
+  const mv = s.mv.map(m => D.mv[m]).find(n => ["Physical", "Special"].includes((MVI[n] || [])[1]) || n === "Trick Room");
+  return mv ? { k: "mv", n: mv } : null;
+}
 function renderSets(M) {
   $("#sets-card").style.display = S.length ? "" : "none";
   if (!S.length) return;
@@ -691,7 +698,8 @@ function renderSets(M) {
       m[4].forEach(x => c.mv.set(x, (c.mv.get(x) || 0) + 1)); }
     const top = (map, k = 6) => [...map].sort((a, b) => b[1] - a[1]).slice(0, k).map(([x, v]) => [x, 100 * v / n]);
     return `<div style="margin-bottom:14px"><div>${mon(s.sp)}${types(s.sp)} <span class="mute">${n} sets complets</span></div>${n ? `<div class="grid" style="margin-top:8px">
-      ${bars("Objets", top(c.it), x => esc(D.it[x]))}${bars("Attaques", top(c.mv, 8), x => esc(D.mv[x]), { color: x => mvColor(D.mv[x]) })}${bars("Talents", top(c.ab, 3), x => esc(D.ab[x]))}${bars("Natures", top(c.na, 4), x => esc(D.na[x]), { right: x => natLbl(D.na[x]) })}</div>` : ""}</div>`;
+      ${bars("Objets", top(c.it), x => esc(D.it[x]))}${bars("Attaques", top(c.mv, 8), x => esc(D.mv[x]), { color: x => mvColor(D.mv[x]) })}${bars("Talents", top(c.ab, 3), x => esc(D.ab[x]))}${bars("Natures", top(c.na, 4), x => esc(D.na[x]), { right: x => natLbl(D.na[x]) })}
+      <div style="grid-column:span 2">${focusSpreads(s.sp, selFocus(s), { nature: (top(c.na, 1)[0] || [])[0] >= 0 ? D.na[top(c.na, 1)[0][0]] : (ingBySp[s.sp]?.na[0] || [])[0] || "" })}</div></div>` : ""}</div>`;
   }).join("");
 }
 
@@ -982,8 +990,9 @@ function renderFocus() {
 }
 // Répartition des Stat Points : aucune source ne publie les SP par attaque (Limitless n'a pas les SP, les open team sheets
 // Showdown les masquent). On part donc des spreads du ladder in-game, filtrés selon ce que l'attaque / l'objet implique.
-function focusSpreads(sp, F) {
+function focusSpreads(sp, F, opt = {}) {
   const g = ingBySp[sp]; if (!g || !g.spr.length) return "";
+  if (!F) F = { k: "", n: "" };
   let rule = null, why = "";
   if (F.k === "mv") { const cat = (MVI[F.n] || [])[1];
     if (cat === "Physical") { rule = v => v[1] >= 16; why = "attaque physique : spreads avec au moins 16 SP en Attaque"; }
@@ -1002,7 +1011,17 @@ function focusSpreads(sp, F) {
     <div class="spgrid" style="margin-bottom:6px">${SP_LBL.map((l, k) => `<div><span class="${STAT_CLS[k]}">${l}</span><div class="st" style="font-size:14px">${avg[k].toFixed(avg[k] < 10 ? 1 : 0)}</div></div>`).join("")}</div>
     <table class="sptable"><thead><tr>${SP_LBL.map((l, k) => `<th class="${STAT_CLS[k]}">${l}</th>`).join("")}<th></th></tr></thead><tbody>${rows.slice(0, 5).map(([v, p]) =>
       `<tr>${v.map((x, k) => `<td class="${x ? STAT_CLS[k] : "mute"}">${x || "·"}</td>`).join("")}<td>${(100 * p / tot).toFixed(0)}%</td></tr>`).join("")}</tbody></table>
-    <p class="hint">Estimation à partir du ladder in-game${why ? " (" + why + ")" : " (répartition générale du Pokémon)"}. Première ligne : moyenne de SP par stat. Aucune source ne publie les SP par attaque.</p>`;
+    ${opt.nature != null ? l50Line(sp, rows[0][0], opt.nature) : ""}
+    <p class="hint">Estimation à partir du ladder in-game${why ? " (" + why + ")" : " (répartition générale du Pokémon)"}. Première ligne : moyenne de SP par stat. Les tournois et les open team sheets Showdown ne publient pas les Stat Points.</p>`;
+}
+// stats niveau 50 d'un spread + nature (avec la Méga si l'objet le plus joué est sa pierre)
+function l50Line(sp, spv, nature) {
+  const st = statsFrom(D.sps[sp], spv, nature); if (!st) return "";
+  const g = ingBySp[sp], stone = g && (g.it[0] || [])[0], mg = stone ? megaOf(sp, stone) : null;
+  const ms = mg && mg[3] ? statsFrom(mg[3], spv, nature) : null;
+  const row = (lbl, v) => `<tr><td style="text-align:left" class="mute">${lbl}</td>${v.map((x, k) => `<td class="${STAT_CLS[k]}"><b style="font:700 13px var(--num)">${x}</b></td>`).join("")}<td></td></tr>`;
+  return `<table class="sptable" style="margin-top:6px"><thead><tr><th style="text-align:left">Niv. 50 · ${esc(nature || "neutre")}</th>${SP_LBL.map((l, k) => `<th class="${STAT_CLS[k]}">${l}</th>`).join("")}<th></th></tr></thead>
+    <tbody>${row("Base", st)}${ms ? row(esc(mg[0]), ms) : ""}</tbody></table>`;
 }
 
 // =====================================================================
