@@ -136,6 +136,8 @@
   .slot input, .slot select { width:100%; padding:5px 8px; }
   .slot .two { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   .slot .mvin { font:700 12px Inter, sans-serif; text-transform:uppercase; letter-spacing:.02em; text-align:center; cursor:pointer; }
+  .addbtn { width:26px; height:26px; border-radius:50%; border:1.5px solid var(--acc, #2f6fd6); background:#fff; color:var(--acc, #2f6fd6); font:700 16px/1 Inter, sans-serif; cursor:pointer; padding:0; }
+  .addbtn:hover { background:var(--acc, #2f6fd6); color:#fff; }
   .spgrid { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; text-align:center; font-size:11px; color:var(--mute); }
   .spgrid input { width:100%; padding:3px 2px; text-align:center; }
   .spgrid .st { font:600 12px Inter, sans-serif; color:var(--text); }
@@ -514,17 +516,35 @@ const bars = (title, entries, label, opts = {}) => `<div>${title ? `<h3>${title}
 // =====================================================================
 const VIEWS = ["home", "search", "poke", "speed", "teams", "sources"];
 const GROUP = { search: "meta", poke: "meta", speed: "meta", teams: "teams", sources: "data", home: null };
-function go(v, push = true) {
+// historique interne : chaque changement de vue ou de fiche est empilé (bouton « ← Retour » et bouton retour du téléphone)
+let CURV = "home", NAV = [], popFlag = false;
+function go(v, push = true, record = true) {
   if (!VIEWS.includes(v)) v = "home";
+  if (record && v !== CURV) { NAV.push({ v: CURV, sp: ficheSp, y: window.scrollY }); history.pushState(null, "", "#" + v); }
+  else if (push && location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
+  CURV = v;
   VIEWS.forEach(x => $("#v-" + x).classList.toggle("on", x === v));
   $$(".mbtn").forEach(b => b.classList.toggle("on", b.dataset.v === v || (b.dataset.group && b.dataset.group === GROUP[v])));
   $$("[data-menu]").forEach(m => m.classList.remove("open"));
-  if (push && location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
   if (v === "teams") renderTeamList();
   if (v === "speed") renderSpeed();
+  if (v === "poke" && typeof renderFiche === "function" && ficheSp != null) renderFiche();
   closePicker(); window.scrollTo({ top: 0 });
 }
+function navBack() {
+  const st = NAV.pop();
+  if (!st) { go("search", true, false); return; }
+  if (st.v === "poke" && st.sp != null) { ficheSp = st.sp; ficheFocus = null; renderPokeList(); }
+  go(st.v, true, false);
+  setTimeout(() => window.scrollTo({ top: st.y || 0 }), 0);
+}
+const backLabel = () => { const st = NAV[NAV.length - 1]; if (!st) return "Recherche";
+  return st.v === "poke" && st.sp != null ? SPN[st.sp] : ({ home: "Accueil", search: "Recherche", speed: "Vitesses", teams: "Mes équipes", sources: "Sources", poke: "Pokémon" })[st.v]; };
+window.addEventListener("popstate", () => { popFlag = true; navBack(); });
 document.addEventListener("click", e => {
+  const ad = e.target.closest("[data-addsp]"); if (ad) { e.stopPropagation(); const sp = +ad.dataset.addsp;
+    if (S.length >= 6 && !S.some(x => x.sp === sp)) { ad.textContent = "6 max"; return; }
+    addMon(sp); if (CURV === "poke") { ad.textContent = "✓ Ajouté · voir la recherche"; ad.onclick = () => go("search"); ad.removeAttribute("data-addsp"); } return; }
   const f = e.target.closest("[data-fiche]"); if (f) { e.stopPropagation(); openFiche(+f.dataset.fiche); return; }
   const g = e.target.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
   const a = e.target.closest("[data-act]");
@@ -670,8 +690,9 @@ function run() {
   for (const i of M) for (const sp of TSP[i]) if (!sel.has(sp)) { const a = acc.get(sp) || acc.set(sp, { n: 0, w: 0, l: 0 }).get(sp); a.n++; a.w += TW[i]; a.l += TL[i]; }
   const mates = [...acc].filter(([sp]) => hasType(sp, ty)).map(([sp, a]) => ({ sp, n: a.n, pct: 100 * a.n / M.length, wr: pct(a.w, a.w + a.l), d: baseWr == null || a.w + a.l === 0 ? null : pct(a.w, a.w + a.l) - baseWr }));
   $("#mates-title").textContent = S.length ? "Les plus utilisés avec ta sélection" : "Pokémon les plus utilisés";
-  $("#mates-hint").textContent = (S.length ? "Δ = écart de win rate quand ce Pokémon complète ta sélection, par rapport à ta sélection seule." : "Clique sur une ligne pour ajouter le Pokémon à ta sélection.") + (ty ? ` Filtré : type ${TYPE_FR[ty]}.` : "");
+  $("#mates-hint").textContent = (S.length ? "Le bouton + ajoute le Pokémon à ta sélection ; un clic sur son nom ouvre sa fiche. Δ = écart de win rate quand ce Pokémon complète ta sélection, par rapport à ta sélection seule." : "Le bouton + (ou un clic sur la ligne) ajoute le Pokémon à ta sélection ; un clic sur son nom ouvre sa fiche.") + (ty ? ` Filtré : type ${TYPE_FR[ty]}.` : "");
   table($("#mates"), [
+    { k: "add", t: "", f: x => `<button class="addbtn" data-addsp="${x.sp}" title="Ajouter ${esc(SPN[x.sp])} à ta sélection">+</button>`, v: x => 0 },
     { k: "sp", t: "Pokémon", f: x => mon(x.sp) + types(x.sp), v: x => SPN[x.sp] },
     { k: "pct", t: S.length ? "Fréquence" : "Usage", num: 1, f: x => x.pct.toFixed(1) + "%" },
     { k: "n", t: "Équipes", num: 1 },
@@ -854,7 +875,9 @@ function speedVals(bs) { const b = bs[5], base = Math.floor((2 * b + 31) / 2) + 
 
 let ficheFocus = null;
 function openFiche(sp, nav = true) {
-  if (sp == null) return; if (sp !== ficheSp) ficheFocus = null; ficheSp = sp; if (nav) go("poke"); renderPokeList(); renderFiche();
+  if (sp == null) return;
+  if (nav && CURV === "poke" && sp !== ficheSp) { NAV.push({ v: "poke", sp: ficheSp, y: window.scrollY }); history.pushState(null, "", "#poke"); }
+  if (sp !== ficheSp) ficheFocus = null; ficheSp = sp; if (nav) go("poke"); renderPokeList(); renderFiche();
 }
 function renderFiche() {
   const sp = ficheSp, g = ingBySp[sp], bs = D.sps[sp], u = tourUsage, f = FULL[sp];
@@ -885,7 +908,10 @@ function renderFiche() {
   const teamsWith = groupTeams(T.map((t, i) => i).filter(i => T[i][2] >= MAXDAY - 30 && TSP[i].includes(sp) && T[i][0] === 0 && T[i][3] > 0 && T[i][3] <= 8)).slice(0, 5);
   const megas = g ? g.mega : [];
 
+  const inSel = S.some(x => x.sp === sp);
   $("#fiche").innerHTML = `
+  <div class="row" style="margin-bottom:8px;justify-content:space-between"><button class="btn ghost sm" id="f-back">← ${esc(backLabel())}</button>
+    <button class="btn sm" data-addsp="${sp}" ${inSel ? "disabled" : ""}>${inSel ? "✓ Dans ta sélection" : "+ Ajouter à ma sélection"}</button></div>
   <div class="card" style="background:linear-gradient(120deg, ${TYPE_COLORS[(D.spt[sp] || [])[0]] || "#9fa19f"}33, #fff 55%);border-color:${TYPE_COLORS[(D.spt[sp] || [])[0]] || "#b8c9df"}88"><div class="pk-head"><img src="${sprite(sp)}" onerror="this.style.visibility='hidden'">
     <div><div class="row"><h1>${esc(SPN[sp])}</h1>${types(sp)}${megas.map(x => `<span class="tag mega" title="${esc((x[1] || "") + (x[4] ? " · " + x[4] : ""))}">${esc(x[0])}</span>`).join("")}</div>
       <div class="kpis">
@@ -958,6 +984,7 @@ function renderFiche() {
   $("#fiche [data-fsearch]").onclick = () => searchWith([sp]);
   $("#fiche [data-fteam]").onclick = () => addToTeamPrompt(sp);
   $("#fiche [data-fcopy]").onclick = e => { navigator.clipboard.writeText(pasteOf([{ ...cs, name: SPN[sp], spv: cs.spv }])); e.target.textContent = "Copié ✓"; };
+  const fb = $("#f-back"); if (fb) fb.onclick = () => NAV.length ? history.back() : navBack();
 }
 
 // zoom : ce qui est joué avec une attaque / un objet (sets complets tournois + Showdown)
@@ -1672,8 +1699,8 @@ $("#dl-mons").innerHTML = SPN.map(n => `<option value="${esc(n)}">`).join("");
 attachSpeciesPicker($("#gsearch"), v => { $("#gsearch").value = ""; $("#gsearch").blur(); const i = findSp(v); if (i != null) openFiche(i); });
 renderHome(); renderSel(); run(); renderSources(); renderTeamList(); ghInitUi();
 if (POOL.length) { ficheSp = POOL[0]; renderPokeList(); renderFiche(); }
-go(location.hash.slice(1) || "home", false);
-window.addEventListener("hashchange", () => go(location.hash.slice(1) || "home", false));
+go(location.hash.slice(1) || "home", false, false);
+window.addEventListener("hashchange", () => { if (popFlag) { popFlag = false; return; } go(location.hash.slice(1) || "home", false, false); });
 </script>
 </body>
 </html>
