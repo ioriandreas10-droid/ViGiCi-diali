@@ -136,6 +136,7 @@
   .slot input, .slot select { width:100%; padding:5px 8px; }
   .slot .two { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   .slot .mvin { font:700 12px Inter, sans-serif; text-transform:uppercase; letter-spacing:.02em; text-align:center; cursor:pointer; }
+  #move-card { scroll-margin-top:90px; }
   .addbtn { width:26px; height:26px; border-radius:50%; border:1.5px solid var(--acc, #2f6fd6); background:#fff; color:var(--acc, #2f6fd6); font:700 16px/1 Inter, sans-serif; cursor:pointer; padding:0; }
   .addbtn:hover { background:var(--acc, #2f6fd6); color:#fff; }
   .spgrid { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; text-align:center; font-size:11px; color:var(--mute); }
@@ -241,7 +242,7 @@
       <button class="tile t-purple" data-go="sources"><span class="ico" style="background:#7a5af0">≡</span><span>Sources<small>Tournois, replays, ladder</small></span></button>
     </div>
   </div>
-  <input id="gsearch" list="dl-mons" placeholder="Rechercher un Pokémon…" style="margin-left:auto;min-width:220px">
+  <input id="gsearch" list="dl-mons" placeholder="Pokémon ou attaque…" style="margin-left:auto;min-width:220px">
 </div>
 
 <main>
@@ -291,16 +292,17 @@
     <div>
       <div class="card">
         <h2>Ta sélection</h2>
-        <p class="hint">Ajoute des Pokémon, puis exige si tu veux des attaques ou un objet. Un clic sur un Pokémon dans les tableaux l'ajoute, un clic sur son nom ouvre sa fiche.</p>
+        <p class="hint">Ajoute des Pokémon (ou tape le nom d'une attaque pour voir qui la joue), puis exige si tu veux des attaques ou un objet. Un clic sur un Pokémon dans les tableaux l'ajoute, un clic sur son nom ouvre sa fiche.</p>
         <div id="sel"></div>
         <div class="row">
-          <input id="add-mon" list="dl-mons" placeholder="+ Ajouter un Pokémon…" style="min-width:240px">
+          <input id="add-mon" list="dl-mons" placeholder="+ Ajouter un Pokémon ou chercher une attaque…" style="min-width:300px">
           <label class="f">Correspondance <select id="mode"></select></label>
           <button class="btn ghost" id="clear">Vider</button>
           <button class="btn ghost" id="sel-save" title="Créer une équipe à partir de la sélection">Enregistrer comme équipe</button>
         </div>
         <div class="stats" id="summary"></div>
       </div>
+      <div class="card c-purple" id="move-card" style="display:none"></div>
       <div class="card c-teal"><h2 id="mates-title"></h2><p class="hint" id="mates-hint"></p><div id="mates"></div></div>
       <div class="card c-orange" id="sets-card"><h2>Sets dans ces équipes</h2><p class="hint">Sets complets (tournois + open team sheets Showdown).</p><div id="sets"></div></div>
       <div class="card c-yellow"><h2>Équipes correspondantes</h2>
@@ -588,6 +590,53 @@ function speciesRows(q) {
 function speciesPickerHtml(rows) {
   return rows.map(i => `<div class="pk-row sp" data-v="${esc(SPN[i])}"><img loading="lazy" alt="" src="${sprite(i)}" onerror="this.style.visibility='hidden'"><span><b>${esc(SPN[i])}</b></span><span>${types(i)}</span><span class="r mute">${ingBySp[i] ? "#" + ingBySp[i].r : ""}</span></div>`).join("");
 }
+// Pokémon + attaques (barre de recherche, champ « Ajouter ») : une attaque choisie renvoie "mv:Nom"
+function mixedRows(q) {
+  const sp = speciesRows(q), mv = q.length >= 2 ? ALL_MOVES.filter(n => n.toLowerCase().includes(q)).sort((a, b) => (b.toLowerCase().startsWith(q)) - (a.toLowerCase().startsWith(q)) || (MOVE_USERS[b] || 0) - (MOVE_USERS[a] || 0)).slice(0, 12) : [];
+  return { sp: q ? sp.slice(0, mv.length ? 8 : 150) : sp, mv };
+}
+function mixedHtml(r) {
+  return speciesPickerHtml(r.sp) + (r.mv.length ? `<div class="pk-head2" style="display:block">Attaques · qui les joue ?</div>` + r.mv.map(n => { const m = MVI[n] || [];
+    return `<div class="pk-row" data-v="mv:${esc(n)}"><span><span class="dot" style="background:${mvColor(n)}"></span><b>${esc(n)}</b></span><span class="cat">${esc(CAT_FR[m[1]] || "")}</span><span class="r">${m[2] || "–"}</span><span class="r mute">${m[3] ? m[3] + "%" : "–"}</span><span class="r mute" style="grid-column:span 2">${MOVE_USERS[n] ? MOVE_USERS[n] + " Pokémon" : ""}</span></div>`; }).join("") : "");
+}
+const MOVE_USERS = {};
+for (const [sp, f] of Object.entries(FULL)) for (const m of f.mv.keys()) MOVE_USERS[D.mv[m]] = (MOVE_USERS[D.mv[m]] || 0) + 1;
+for (const g of ING) for (const [n] of g.mv) if (!FULL[g.s] || !FULL[g.s].mv.has(D.mv.indexOf(n))) MOVE_USERS[n] = (MOVE_USERS[n] || 0) + 1;
+let MOVE_SEL = null;
+function openMove(name) {
+  MOVE_SEL = name; if (CURV !== "search") go("search"); renderMove();
+  $("#move-card").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function renderMove() {
+  const el = $("#move-card"), name = MOVE_SEL; if (!name) { el.style.display = "none"; return; }
+  el.style.display = ""; const mi = D.mv.indexOf(name), m = MVI[name] || [];
+  const acc = new Map();
+  if (mi >= 0) T.forEach((t, i) => { if (t[2] < MAXDAY - 30) return; for (const x of t[5]) { if (!x[5] && !x[4].includes(mi)) continue;
+    const a = acc.get(x[0]) || acc.set(x[0], { n: 0, k: 0, w: 0, l: 0 }).get(x[0]); a.n++; if (x[4].includes(mi)) { a.k++; a.w += TW[i]; a.l += TL[i]; } } });
+  const sps = new Set([...[...acc].filter(([, a]) => a.k).map(([sp]) => sp), ...ING.filter(g => g.mv.some(([n]) => n === name)).map(g => g.s)]);
+  const rows = [...sps].map(sp => { const a = acc.get(sp) || { n: 0, k: 0, w: 0, l: 0 }, lad = ((ingBySp[sp]?.mv || []).find(([n]) => n === name) || [])[1];
+    return { sp, k: a.k, p: a.n ? 100 * a.k / a.n : null, lad: lad ?? null, wr: pct(a.w, a.w + a.l) }; });
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Qui joue ${mvChip(name)} ?</h2><button class="btn ghost sm" id="mv-close">×</button></div>
+    <p class="hint">${esc(TYPE_FR[m[0]] || m[0] || "")} · ${esc(CAT_FR[m[1]] || m[1] || "")}${m[2] ? " · " + m[2] + " puiss." : ""}${m[3] ? " · " + m[3] + "%" : ""}${m[4] ? " · priorité " + m[4] : ""}${m[6] ? " · zone" : ""}${m[5] ? " — " + esc(m[5]) : ""}</p>
+    <p class="hint">« % des sets » : part des sets de ce Pokémon qui ont l'attaque (tournois + Showdown, 30 derniers jours). Le bouton + ajoute le Pokémon à ta sélection <b>avec cette attaque exigée</b>.</p><div id="mv-table"></div>`;
+  table($("#mv-table"), [
+    { k: "add", t: "", f: x => `<button class="addbtn" data-addmv="${x.sp}" title="Ajouter ${esc(SPN[x.sp])} avec ${esc(name)}">+</button>`, v: () => 0 },
+    { k: "sp", t: "Pokémon", f: x => mon(x.sp) + types(x.sp), v: x => SPN[x.sp] },
+    { k: "k", t: "Sets", num: 1, f: x => x.k || "–" },
+    { k: "p", t: "% des sets", num: 1, f: x => x.p == null ? "–" : x.p.toFixed(1) + "%" },
+    { k: "lad", t: "% ladder", num: 1, f: x => x.lad == null ? "–" : fmtP(x.lad), tip: "part des joueurs du ladder in-game (Silph) qui jouent l'attaque sur ce Pokémon" },
+    { k: "wr", t: "Win rate", num: 1, f: x => fmtWr(x.wr), tip: "win rate des équipes où ce Pokémon a l'attaque" },
+  ], rows, { sort: "k", limit: 20, empty: "Personne ne joue cette attaque dans les données récentes." });
+  $("#mv-close").onclick = () => { MOVE_SEL = null; renderMove(); };
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-addmv]"); if (!b || !MOVE_SEL) return; e.stopPropagation();
+  const sp = +b.dataset.addmv, mi = D.mv.indexOf(MOVE_SEL); let s = S.find(x => x.sp === sp);
+  if (!s) { if (S.length >= 6) { b.textContent = "6"; return; } s = { sp, mv: [], it: -1 }; S.push(s); }
+  if (mi >= 0 && !s.mv.includes(mi)) s.mv.push(mi); renderSel(); run(); b.textContent = "✓"; }, true);
+function attachMixedPicker(input, onPick) {
+  input.removeAttribute("list");
+  input.addEventListener("focus", () => { input.select(); openPicker(input, q => ({ rows: mixedRows(q), html: mixedHtml }), onPick); });
+}
 function attachSpeciesPicker(input, onPick) {
   input.removeAttribute("list");
   input.addEventListener("focus", () => { input.select(); openPicker(input, q => ({ rows: speciesRows(q), html: speciesPickerHtml }), onPick); });
@@ -649,7 +698,7 @@ function matchCount(t, sel) {
 const matchSel = (t, sel = S, mode = MODE) => !sel.length || (mode === "all" ? matchCount(t, sel) === sel.length : matchCount(t, sel) >= +mode);
 
 function addMon(sp) { if (sp == null || S.some(s => s.sp === sp) || S.length >= 6) return; S.push({ sp, mv: [], it: -1 }); renderSel(); run(); }
-attachSpeciesPicker($("#add-mon"), v => { $("#add-mon").value = ""; addMon(findSp(v)); $("#add-mon").blur(); });
+attachMixedPicker($("#add-mon"), v => { $("#add-mon").value = ""; $("#add-mon").blur(); if (v.startsWith("mv:")) openMove(v.slice(3)); else addMon(findSp(v)); });
 $("#add-mon").onchange = e => { if (PK || !e.target.value) return; const i = findSp(e.target.value); e.target.value = ""; addMon(i); };
 $("#clear").onclick = () => { S = []; renderSel(); run(); };
 $("#mode").onchange = e => { MODE = e.target.value; run(); };
@@ -1696,7 +1745,7 @@ function renderSources() {
 // INIT
 // =====================================================================
 $("#dl-mons").innerHTML = SPN.map(n => `<option value="${esc(n)}">`).join("");
-attachSpeciesPicker($("#gsearch"), v => { $("#gsearch").value = ""; $("#gsearch").blur(); const i = findSp(v); if (i != null) openFiche(i); });
+attachMixedPicker($("#gsearch"), v => { $("#gsearch").value = ""; $("#gsearch").blur(); if (v.startsWith("mv:")) { openMove(v.slice(3)); return; } const i = findSp(v); if (i != null) openFiche(i); });
 renderHome(); renderSel(); run(); renderSources(); renderTeamList(); ghInitUi();
 if (POOL.length) { ficheSp = POOL[0]; renderPokeList(); renderFiche(); }
 go(location.hash.slice(1) || "home", false, false);
