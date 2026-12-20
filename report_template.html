@@ -155,6 +155,12 @@
   .pk-row .r, .pk-head2 .r { text-align:right; }
   .cat { font-size:11px; color:var(--mute); }
   /* calc */
+  .pt-thr { display:inline-flex; align-items:center; gap:3px; border:1.5px solid var(--line); border-radius:9px; padding:1px 6px 1px 1px; margin:2px; background:#fff; font-size:12px; }
+  .pt-thr img { width:28px; height:28px; } .pt-thr button { border:0; background:none; cursor:pointer; color:var(--mute); font-size:13px; padding:0 2px; }
+  .pt-ic { display:inline-block; width:22px; text-align:center; font:700 12px Inter, sans-serif; border-radius:5px; margin:1px; padding:1px 0; }
+  .pt-ic.g { background:#dff5e8; color:#1e8a4f; } .pt-ic.o { background:#fff0d6; color:#b86e00; } .pt-ic.r { background:#fde2df; color:#c2382d; }
+  .pt-sp { border:2px solid var(--line); border-radius:10px; padding:8px 10px; margin:6px 0; background:#fbfdff; }
+  .pt-sp.best { border-color:#2fb36b; background:#f3fbf6; }
   .vm-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(270px, 1fr)); gap:8px; }
   .vm-card { border:2px solid var(--line); border-radius:10px; padding:7px 9px; background:#fff; }
   .vm-card.k1 { border-color:#e2574c; background:#fff6f5; } .vm-card.k2 { border-color:#f0a020; background:#fffaf0; } .vm-card.ok { border-color:#2fb36b; background:#f3fbf6; }
@@ -502,7 +508,7 @@ function fighter(set) {
   const mg = megaOf(sp, set.item);
   const bs = mg && mg[3] ? mg[3] : D.sps[sp]; if (!bs) return null;
   return { sp, set, name: SPN[sp], mega: mg ? mg[0] : null, types: mg && mg[2] ? mg[2] : (D.spt[sp] || []), ability: (mg && mg[4]) || set.ability || "",
-    item: set.item || "", stats: statsFrom(bs, set.spv || [], set.nature), moves: (set.moves || []).filter(Boolean), weight: (D.spw || [])[sp] || 0, boosts: {} };
+    item: set.item || "", stats: statsFrom(bs, set.spv || [], set.nature), moves: (set.moves || []).filter(Boolean), weight: (D.spw || [])[sp] || 0, nfe: !!(D.spnfe || [])[sp], boosts: {} };
 }
 function speedOf(f, tailwind) { if (!f) return null; let s = f.stats[5]; if (f.item === "Choice Scarf") s = Math.floor(s * 1.5); if (tailwind) s *= 2; return s; }
 
@@ -1267,6 +1273,7 @@ function rawDamage(att, def, move, cond = {}) {
   if (weather === "snow" && def.types.includes("Ice") && useDef) Dv = pokeRound(Dv * 3 / 2);
   const dm = [];
   if (def.item === "Assault Vest" && !useDef) dm.push(6144);
+  if (def.item === "Eviolite" && def.nfe) dm.push(6144);
   if (dAb === "Fur Coat" && useDef) dm.push(8192);
   if (dAb === "Grass Pelt" && terrain === "grassy" && useDef) dm.push(6144);
   Dv = Math.max(1, pokeRound(Dv * chainMods(dm, 410, 131072) / 4096));
@@ -1315,8 +1322,9 @@ function damage(att, def, move, cond = {}) {
   let a = att;
   const intim = cond.intim === "always" || (cond.intim === "auto" && def.ability === "Intimidate");
   if (intim && !INTIM_IMMUNE.includes(att.ability) && att.item !== "Clear Amulet") a = { ...att, boosts: { ...(att.boosts || {}), atk: ((att.boosts || {}).atk || 0) - 1 } };
+  if (att.ability === "Special Order" && cond.entry !== false) a = { ...a, boosts: { ...(a.boosts || {}), spa: ((a.boosts || {}).spa || 0) + 1 } };
   const r = rawDamage(a, def, move, cond);
-  if (r && !r.imm && a !== att && MVI[move] && MVI[move][1] === "Physical" && move !== "Body Press") r.intim = true;
+  if (r && !r.imm && a.boosts && (a.boosts.atk || 0) < ((att.boosts || {}).atk || 0) && MVI[move] && MVI[move][1] === "Physical" && move !== "Body Press") r.intim = true;
   return r;
 }
 function bestHit(att, def, cond) {
@@ -1464,7 +1472,7 @@ $("#tm-export-all").onclick = () => { const a = document.createElement("a"); a.h
 $("#tm-import-file").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const arr = JSON.parse(await f.text());
   arr.forEach(t => { if (t && t.mons) { if (TEAMS.some(x => x.id === t.id)) t.id = uid(); TEAMS.push(t); } }); persist(); renderTeamList(); } catch (err) { $("#teams-store-warn").innerHTML = `<div class="notice">Fichier illisible.</div>`; } e.target.value = ""; };
 
-let curTeam = null, TAB = "vsmeta", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 8 };
+let curTeam = null, TAB = "partner", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 8 };
 function openTeam(id) { curTeam = TEAMS.find(t => t.id === id); if (!curTeam) return; renderEditor(); $("#tm-editor").scrollIntoView({ behavior: "smooth" }); }
 function renderEditor() {
   const t = curTeam, el = $("#tm-editor");
@@ -1474,7 +1482,7 @@ function renderEditor() {
       <button class="btn red" id="tm-del">Supprimer</button><button class="btn ghost" id="tm-close">Fermer</button></div>
     <div id="tm-paste-out"></div></div>
     <div class="slots">${t.mons.map((m, j) => slotHtml(m, j)).join("")}</div>
-    <div class="card c-purple" style="margin-top:14px"><h2>Analyse <span class="seg" id="tm-tabs" style="margin-left:auto"><button data-t="vsmeta">Vs méta</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></h2>
+    <div class="card c-purple" style="margin-top:14px"><h2>Analyse <span class="seg" id="tm-tabs" style="margin-left:auto"><button data-t="partner">Partenaire idéal</button><button data-t="vsmeta">Vs méta</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></h2>
       <div id="tm-tab"></div></div>`;
   $("#tm-name").oninput = e => { t.name = e.target.value; saveTeam(t); renderTeamList(); };
   $("#tm-close").onclick = () => { el.innerHTML = ""; curTeam = null; };
@@ -1541,6 +1549,7 @@ function renderTab() {
   if (TAB === "speed") return renderTeamSpeed(el, mine);
   if (TAB === "calc") return renderCalc(el, mine);
   if (TAB === "vsmeta") return renderVsMeta(el, mine);
+  if (TAB === "partner") return renderPartner(el, mine);
   if (TAB === "leads") return renderLeads(el, mine);
   return renderWeak(el, mine);
 }
@@ -1608,6 +1617,128 @@ function renderVsMeta(el, mine) {
   [["#vm-w", "weather"], ["#vm-t", "terrain"], ["#vm-i", "intim"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.value; renderTab(); });
   $$("[data-vmc]").forEach(c => c.onchange = e => { CALC[c.dataset.vmc] = e.target.checked; renderTab(); });
   const det = el.querySelector("details"); if (VM.open) det.open = true; det.ontoggle = () => VM.open = det.open;
+}
+
+// ---------- Partenaire idéal : quel Pokémon couvre les menaces de mon (mes) Pokémon principal(aux) ?
+let PT = { team: null, mains: [0], thr: null, extra: [], removed: [], n: 5, cand: null, slot: null };
+const ITEMSET = new Set((D.items || []).map(x => x[0]));
+const natOf = (up, down) => Object.keys(NATURES).find(n => NATURES[n][0] === up && NATURES[n][1] === down);
+const atkIdxOf = f => { const dm = f.moves.map(x => MVI[x]).filter(m => m && m[1] !== "Status" && m[2]);
+  return dm.filter(m => m[1] === "Physical").length >= dm.filter(m => m[1] === "Special").length ? 1 : 3; };
+// menaces des Pokémon principaux : données (win rate des équipes qui les jouent) + calc (qui peut les 1HKO)
+function partnerThreats(mains, mine) {
+  const out = new Map(), mySp = new Set(mine.map(f => f.sp)), cond = { ...CALC, crit: false };
+  const sel = mains.map(f => ({ sp: f.sp, mv: [], it: -1 })), base = baseFilter(), M = [];
+  for (let i = 0; i < NT; i++) if (base(T[i]) && matchSel(T[i], sel, "all")) M.push(i);
+  let w = 0, l = 0; for (const i of M) { w += TW[i]; l += TL[i]; } const baseWr = pct(w, w + l);
+  threatRows(M, baseWr, 1, 15).filter(r => !mySp.has(r.k) && r.d != null && r.d < -3).sort((a, b) => a.adj - b.adj).slice(0, 8)
+    .forEach(r => out.set(r.k, { sp: r.k, why: [`${mains.length > 1 ? "vos" : "ton"} WR ${r.wr.toFixed(0)}% (${r.g} matchs)`], score: (baseWr - r.wr) / 10 }));
+  for (const o of metaList(30)) { if (mySp.has(o.sp)) continue; const of = fighter(commonSet(o.sp)); if (!of) continue;
+    for (const m of mains) { const b = bestHit(of, m, cond).best; if (b && b.pmax >= 100) { const e = out.get(o.sp) || { sp: o.sp, why: [], score: 0 };
+      e.why.push(`${b.ko1 >= 1 ? "1HKO" : "peut 1HKO"} ${m.mega || m.name} (${b.move})`); e.score += b.ko1 >= 1 ? 2 : 1; out.set(o.sp, e); } } }
+  return [...out.values()].sort((a, b) => b.score - a.score);
+}
+// besoin défensif : pour chaque menace, dégât max (toutes ses attaques) selon l'investissement en Déf / Déf. Spé
+function survivePlan(cand, threats, cond, itemsTry) {
+  const set0 = cand.set, ai = atkIdxOf(cand), un = ai === 1 ? 3 : 1;
+  const nats = [...new Set([set0.nature || "Serious", natOf(2, un), natOf(4, un)].filter(Boolean))];
+  const plans = [];
+  for (const item of itemsTry) for (const nat of nats) {
+    const mk = spv => fighter({ ...set0, item, nature: nat, spv });
+    const phys = [], spec = [];  // [menace][sp 0..32] = dégât max
+    for (const t of threats) { const P = [], Q = [];
+      for (let v = 0; v <= 32; v++) { const fd = mk([0, 0, v, 0, 0, 0]), fs = mk([0, 0, 0, 0, v, 0]); let mp = 0, ms = 0;
+        for (const mv of t.f.moves) { const m = MVI[mv]; if (!m || m[1] === "Status") continue;
+          const useDef = m[1] === "Physical" || ["Psyshock", "Psystrike", "Secret Sword"].includes(mv);
+          const d = damage(t.f, useDef ? fd : fs, mv, cond); if (!d || d.imm) continue; if (useDef) mp = Math.max(mp, d.max); else ms = Math.max(ms, d.max); }
+        P.push(mp); Q.push(ms); }
+      phys.push(P); spec.push(Q); }
+    const hpOf = h => mk([h, 0, 0, 0, 0, 0]).stats[0];
+    const need = (arr, idx, H) => { for (let v = 0; v <= 32; v++) if (idx.every(k => arr[k][v] < H)) return v; return null; };
+    let keep = threats.map((_, k) => k), best = null;
+    while (keep.length) {
+      let cur = null;
+      for (let h = 0; h <= 32; h++) { const H = hpOf(h), d = need(phys, keep, H), sd = need(spec, keep, H);
+        if (d == null || sd == null) continue; const tot = h + d + sd; if (tot <= 66 && (!cur || tot < cur.tot)) cur = { h, d, sd, tot }; }
+      if (cur) { best = cur; break; }
+      // impossible : on retire la menace la plus exigeante
+      let worst = -1, wv = -1; keep.forEach(k => { const H = hpOf(32), v = (need(phys, [k], H) ?? 99) + (need(spec, [k], H) ?? 99); if (v > wv) { wv = v; worst = k; } });
+      keep = keep.filter(k => k !== worst);
+    }
+    if (!best) { plans.push({ item, nat, cov: [], tot: 0, spv: set0.spv || [0, 0, 0, 0, 0, 0] }); continue; }
+    const spv = [best.h, 0, best.d, 0, best.sd, 0]; let rest = 66 - best.tot;
+    const a = Math.min(32, rest); spv[ai] = a; rest -= a; spv[5] = Math.min(32, rest);
+    plans.push({ item, nat, cov: keep, tot: best.tot, spv });
+  }
+  return plans.sort((a, b) => b.cov.length - a.cov.length || a.tot - b.tot);
+}
+function partnerCands(mains, mine, threats, cond) {
+  const mySp = new Set(mine.map(f => f.sp)), pool = [...new Set([...metaList(60).map(x => x.sp), ...ING.slice(0, 60).map(m => m.s)])].filter(sp => !mySp.has(sp));
+  const base = baseFilter(), mainSp = mains.map(m => m.sp);
+  const pair = new Map(); for (let i = 0; i < NT; i++) { if (!base(T[i]) || !mainSp.every(x => TSP[i].includes(x))) continue;
+    for (const x of TSP[i]) { if (mainSp.includes(x)) continue; const r = pair.get(x) || pair.set(x, [0, 0, 0]).get(x); r[0]++; r[1] += TW[i]; r[2] += TL[i]; } }
+  return pool.map(sp => { const f = fighter(commonSet(sp)); if (!f) return null;
+    const cells = threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
+      return { take: tk ? tk.pmax : 0, takeMin: tk ? tk.pmin : 0, deal: dl ? dl.pmax : 0, dealMin: dl ? dl.pmin : 0, faster: speedOf(f) > speedOf(t.f) }; });
+    const def = cells.reduce((a, c) => a + (c.take < 100 ? 1 - c.take / 200 : c.takeMin < 100 ? .25 : 0), 0) / Math.max(1, cells.length);
+    const off = cells.reduce((a, c) => a + Math.min(100, c.deal) / 100, 0) / Math.max(1, cells.length);
+    const pr = pair.get(sp) || [0, 0, 0], adj = (pr[1] + 5) / (pr[1] + pr[2] + 10);
+    return { sp, f, cells, def, off, pr, score: .45 * def + .35 * off + .2 * Math.max(0, Math.min(1, (adj - .4) / .2)) }; })
+    .filter(Boolean).sort((a, b) => b.score - a.score);
+}
+const ptIcon = c => `<span class="pt-ic ${c.take < 100 ? "g" : c.takeMin < 100 ? "o" : "r"}" title="il te fait ${c.takeMin.toFixed(0)}–${c.take.toFixed(0)}%">🛡</span><span class="pt-ic ${c.dealMin >= 100 ? "g" : c.deal >= 50 ? "o" : "r"}" title="tu lui fais ${c.dealMin.toFixed(0)}–${c.deal.toFixed(0)}%">⚔</span>`;
+function renderPartner(el, mine) {
+  if (PT.team !== curTeam.id) PT = { ...PT, team: curTeam.id, mains: [0], extra: [], removed: [], cand: null, slot: null };
+  PT.mains = PT.mains.filter(j => j < mine.length); if (!PT.mains.length) PT.mains = [0];
+  const mains = PT.mains.map(j => mine[j]), cond = { ...CALC, crit: false };
+  const auto = partnerThreats(mains, mine).filter(t => !PT.removed.includes(t.sp)).slice(0, PT.n);
+  const thrSp = [...auto.map(t => t.sp), ...PT.extra.filter(sp => !auto.some(t => t.sp === sp))];
+  const threats = thrSp.map(sp => ({ sp, f: fighter(commonSet(sp)), why: (auto.find(t => t.sp === sp) || { why: ["ajouté à la main"] }).why })).filter(t => t.f);
+  const cands = threats.length ? partnerCands(mains, mine, threats, cond) : [];
+  if (PT.cand != null && !cands.some(c => c.sp === PT.cand)) { const f = fighter(commonSet(PT.cand)); if (f) cands.unshift({ sp: PT.cand, f, cells: threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
+    return { take: tk ? tk.pmax : 0, takeMin: tk ? tk.pmin : 0, deal: dl ? dl.pmax : 0, dealMin: dl ? dl.pmin : 0, faster: speedOf(f) > speedOf(t.f) }; }), pr: [0, 0, 0], score: null, manual: true }); }
+  const cur = PT.cand != null ? cands.find(c => c.sp === PT.cand) : null;
+  el.innerHTML = `<p class="hint" style="margin-top:0">1. Choisis ton ou tes Pokémon principaux. 2. L'outil trouve leurs pires menaces (données + calc). 3. Il classe les partenaires qui encaissent et frappent ces menaces, et calcule le spread nécessaire.</p>
+    <div class="vm-pick">${mine.map((f, j) => `<button data-mj="${j}" class="${PT.mains.includes(j) ? "on" : ""}"><img src="${sprite(f.sp)}" onerror="this.style.visibility='hidden'">${esc(f.mega || f.name)}${PT.mains.includes(j) ? " ★" : ""}</button>`).join("")}</div>
+    <h3>Menaces de ${mains.map(m => esc(m.mega || m.name)).join(" + ")}</h3>
+    <div>${threats.map(t => `<span class="pt-thr" title="${esc(t.why.join(" · "))}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${t.sp}">${esc(t.f.mega || SPN[t.sp])}</span><span class="mute" style="font-size:11px">${esc(t.why[0] || "")}</span><button data-rm="${t.sp}" title="retirer">×</button></span>`).join("") || `<span class="mute">Aucune menace nette trouvée avec ces filtres.</span>`}
+      <input id="pt-add" placeholder="+ menace…" style="width:140px;margin-left:4px"></div>
+    ${threats.length ? `<h3 style="margin-top:14px">Meilleurs partenaires contre ces menaces</h3>
+    <div class="row" style="margin-bottom:6px"><input id="pt-test" placeholder="Tester un Pokémon (ex. Scrafty)…" style="min-width:240px"><span class="mute" style="font-size:12px">🛡 vert = il encaisse (pas de 1HKO), ⚔ vert = il 1HKO. Survole pour les %.</span></div>
+    <div style="overflow:auto"><table><thead><tr><th>Pokémon</th>${threats.map(t => `<th style="text-align:center;font-size:10px">${spr(t.sp)}<div>${esc(SPN[t.sp])}</div></th>`).join("")}<th class="num" title="win rate des équipes qui jouent ${esc(mains.map(m => m.name).join(" + "))} avec ce Pokémon">WR avec ${esc(mains[0].name)}</th><th class="num">Score</th></tr></thead>
+    <tbody>${cands.slice(0, 12).map(c => `<tr class="click ${c.sp === PT.cand ? "sel" : ""}" data-cand="${c.sp}"><td>${mon(c.sp)}${c.manual ? `<span class="tag">testé</span>` : ""}</td>${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}
+      <td class="num">${c.pr[0] ? fmtWr(pct(c.pr[1], c.pr[1] + c.pr[2])) + ` <span class="mute" style="font-size:11px">(${c.pr[0]})</span>` : `<span class="mute">–</span>`}</td><td class="num">${c.score == null ? "–" : Math.round(c.score * 100)}</td></tr>`).join("")}</tbody></table></div>
+    <div id="pt-detail">${cur ? partnerDetail(cur, threats, mine, cond) : `<p class="hint">Clique sur un Pokémon pour voir le détail : ce qu'il encaisse, ce qu'il frappe, et le spread / l'objet nécessaires.</p>`}</div>` : ""}`;
+  $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; renderTab(); });
+  $$("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); const sp = +b.dataset.rm; PT.removed.push(sp); PT.extra = PT.extra.filter(x => x !== sp); renderTab(); });
+  $$("[data-cand]").forEach(r => r.onclick = e => { if (e.target.closest("[data-fiche]")) return; PT.cand = +r.dataset.cand; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  const ad = $("#pt-add"); if (ad) attachSpeciesPicker(ad, v => { const sp = findSp(v); if (sp != null) { PT.extra.push(sp); PT.removed = PT.removed.filter(x => x !== sp); } renderTab(); });
+  const ts = $("#pt-test"); if (ts) attachSpeciesPicker(ts, v => { const sp = findSp(v); if (sp != null) PT.cand = sp; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  $$("[data-useplan]").forEach(b => b.onclick = () => { const [k, slot] = [+b.dataset.useplan, +$("#pt-slot").value]; const pl = PT.plans[k], c = cur;
+    curTeam.mons[slot] = { sp: SPK[c.sp], item: pl.item || "", ability: c.f.set.ability || "", nature: pl.nat || "", moves: [0, 1, 2, 3].map(i => c.f.set.moves[i] || ""), spv: pl.spv.slice() };
+    saveTeam(curTeam); PT.cand = null; renderEditor(); });
+}
+function partnerDetail(c, threats, mine, cond) {
+  const f = c.f, ai = atkIdxOf(f);
+  const items = [...new Set([f.set.item || "", ITEMSET.has("Assault Vest") && !f.moves.some(m => (MVI[m] || [])[1] === "Status") ? "Assault Vest" : null, f.nfe && ITEMSET.has("Eviolite") ? "Eviolite" : null].filter(x => x != null))];
+  const seen = new Set(), plans = survivePlan(f, threats, cond, items).filter(pl => { const k = pl.cov.join(",") + "|" + pl.tot; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3); PT.plans = plans;
+  const rows = threats.map((t, k) => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best, ms = speedOf(f), os = speedOf(t.f);
+    const spNeed = (() => { for (let v = 0; v <= 32; v++) { const sv = f.set.spv.slice(); sv[5] = v; if (speedOf(fighter({ ...f.set, spv: sv })) > os) return v; } return null; })();
+    return `<tr><td>${mon(t.sp)}</td>
+      <td>${tk ? `${esc(tk.move)} <b style="color:${tk.pmax >= 100 ? "#c2382d" : tk.pmax >= 50 ? "#b86e00" : "#1e8a4f"}">${tk.pmin.toFixed(0)}–${tk.pmax.toFixed(0)}%</b>${tk.ko1 ? ` <span class="ko ${tk.ko1 >= 1 ? "ko1" : "ko1p"}">1HKO ${Math.round(tk.ko1 * 100)}%</span>` : ""}` : `<span class="mute">rien</span>`}</td>
+      <td>${dl ? `${esc(dl.move)} <b style="color:${dl.pmin >= 100 ? "#1e8a4f" : dl.pmax >= 50 ? "#b86e00" : "var(--mute)"}">${dl.pmin.toFixed(0)}–${dl.pmax.toFixed(0)}%</b>` : `<span class="mute">rien</span>`}</td>
+      <td class="num">${ms} vs ${os} ${ms > os ? `<span class="good">avant</span>` : ms === os ? "égalité" : `<span class="bad">après</span>`}<div class="mute" style="font-size:11px">${ms > os ? "" : spNeed != null ? `${spNeed} SP Vit pour passer devant` : "impossible même à 32 SP"}</div></td></tr>`; }).join("");
+  const free = mine.map((m, j) => j).filter(j => !PT.mains.includes(j));
+  const slots = [...curTeam.mons.map((m, j) => [j, m && m.sp ? (SPN[spByKey[m.sp]] || m.sp) : "vide"])].filter(([j]) => !PT.mains.includes(j));
+  return `<h3 style="margin-top:16px">${esc(f.mega || f.name)} face aux menaces <span class="mute" style="font:500 12px Inter">(set testé : ${esc(f.set.item || "sans objet")} · ${esc(f.ability)} · ${esc(f.set.nature || "neutre")} · ${(f.set.spv || []).map((v, k) => v ? v + " " + SP_LBL[k] : "").filter(Boolean).join(" / ") || "0 SP"})</span></h3>
+    <table><thead><tr><th>Menace</th><th>Il te fait (sa meilleure attaque)</th><th>Tu lui fais</th><th class="num">Vitesse</th></tr></thead><tbody>${rows}</tbody></table>
+    <h3 style="margin-top:14px">Spread pour encaisser</h3>
+    <p class="hint">Le minimum de Stat Points en PV / Déf / Déf. Spé pour survivre au <b>pire roll</b> de toutes les attaques de chaque menace (sans critique, conditions de l'onglet Calc). Le reste va dans ${SP_LBL[ai]} puis Vitesse. Une menace impossible à encaisser est indiquée.</p>
+    ${plans.map((pl, k) => `<div class="pt-sp ${k === 0 && pl.cov.length ? "best" : ""}"><b>${esc(pl.item || "sans objet")}</b> · ${esc(pl.nat)} ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b>
+      <div style="font-size:12.5px;margin-top:3px">Encaisse : ${pl.cov.length ? pl.cov.map(i => esc(threats[i].f.mega || SPN[threats[i].sp])).join(", ") : "aucune"}${pl.cov.length < threats.length ? ` · <span class="bad">ne tient pas : ${threats.filter((_, i) => !pl.cov.includes(i)).map(t => esc(t.f.mega || SPN[t.sp])).join(", ")}</span>` : ""}</div>
+      ${slots.length ? `<button class="btn ghost sm" data-useplan="${k}" style="margin-top:5px">Mettre dans l'équipe avec ce set</button>` : ""}</div>`).join("")}
+    ${slots.length ? `<label class="f">à la place de <select id="pt-slot">${slots.map(([j, n]) => `<option value="${j}" ${n === "vide" ? "selected" : ""}>${j + 1}. ${esc(n)}</option>`).join("")}</select></label>` : ""}
+    <p class="hint">Sets adverses : les plus joués. ${f.nfe ? "Évoluroc testé car ce Pokémon peut encore évoluer. " : ""}Objets testés : ${items.map(x => esc(x || "actuel")).join(", ")} (seulement ceux qui existent dans Champions).</p>`;
 }
 const fighterSafe = m => m && m.sp && spByKey[m.sp] != null ? fighter(m) : null;
 let TSPD = { tw: false, tr: false, n: 25 };
