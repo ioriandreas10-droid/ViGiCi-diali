@@ -1505,14 +1505,15 @@ function slotHtml(m, j) {
     <div class="head">${i != null ? `<img src="${sprite(i)}" onerror="this.style.visibility='hidden'">` : `<div style="width:52px"></div>`}
       <div style="flex:1">${dup ? `<div class="bad" style="font-size:12px">Doublon : un seul exemplaire par équipe</div>` : ""}<input class="s-sp" list="dl-mons" value="${esc(i != null ? SPN[i] : m.sp)}" placeholder="Pokémon ${j + 1}">
         <div style="margin-top:3px">${f ? f.types.map(typeBadge).join("") : ""}${f && f.mega ? `<span class="tag mega">${esc(f.mega)}</span>` : ""}${g ? `<span class="tag">#${g.r} ladder</span>` : ""}</div></div>
-      <div class="acts">${i != null ? `<button class="btn ghost sm s-fill" title="Remplir avec le set le plus joué">Set courant</button><button class="btn ghost sm" data-fiche="${i}" title="Fiche">Fiche</button>` : ""}</div><button class="x s-clear" title="Vider">×</button></div>
+      <div class="acts">${i != null ? `<button class="btn ghost sm s-fill" title="Remplir avec le set le plus joué">Set courant</button><button class="btn ghost sm s-fit" title="Garde tes attaques et complète avec ce que jouent les sets qui les ont (objet, talent, nature, autres attaques, Stat Points)">Set adapté</button><button class="btn ghost sm" data-fiche="${i}" title="Fiche">Fiche</button>` : ""}</div><button class="x s-clear" title="Vider">×</button></div>
     ${i != null ? `<div class="two"><input class="s-item" value="${esc(m.item)}" placeholder="Objet" autocomplete="off">
       <input class="s-ab" list="dl-ab-${j}" value="${esc(m.ability)}" placeholder="Talent"><datalist id="dl-ab-${j}">${abOpts.map(x => `<option value="${esc(x)}">`).join("")}</datalist></div>
     <div class="two">${m.moves.map((mv, k) => `<input class="s-mv mvin" data-k="${k}" value="${esc(mv)}" placeholder="Attaque ${k + 1}" autocomplete="off" title="${esc(mvTip(mv))}" style="${mv && MVI[mv] ? `background:${mvColor(mv)};color:#fff;border-color:${mvColor(mv)}` : ""}">`).join("")}</div>
     <div class="two"><select class="s-na"><option value="">Nature…</option>${natOptions(m.nature)}</select>
       <span class="mute" style="font-size:12px;align-self:center">Stat Points : <b class="${used > 66 ? "bad" : ""}">${used}</b> / 66</span></div>
     <div class="spgrid">${SP_LBL.map((l, k) => `<div><span class="${nt[0] === k ? "plus" : nt[1] === k ? "minus" : ""}">${l}${nt[0] === k ? "+" : nt[1] === k ? "−" : ""}</span>
-      <input type="number" class="s-spv" data-k="${k}" min="0" max="32" value="${m.spv[k] || 0}"><div class="st">${st ? st[k] : "–"}</div></div>`).join("")}</div>` : ""}
+      <input type="number" class="s-spv" data-k="${k}" min="0" max="32" value="${m.spv[k] || 0}"><div class="st">${st ? st[k] : "–"}</div></div>`).join("")}</div>
+    <div class="fit-note mute" style="font-size:11px;margin-top:3px"></div>` : ""}
   </div>`;
 }
 function bindSlot(el, t) {
@@ -1528,6 +1529,8 @@ function bindSlot(el, t) {
   q(".s-sp").onchange = e => { if (!PK) setSpecies(e.target.value); };
   q(".s-clear").onclick = () => { t.mons[j] = blankMon(); commit(); rerender(); renderTeamList(); };
   if (q(".s-fill")) q(".s-fill").onclick = () => { t.mons[j] = commonSet(spByKey[M().sp]); commit(); rerender(); };
+  if (q(".s-fit")) q(".s-fit").onclick = () => { const r = fitSet(spByKey[M().sp], (M().moves || []).filter(Boolean), fitContext(t, j), t.mons.filter((x, k) => k !== j && x && x.item).map(x => x.item)); t.mons[j] = r.set; commit(); rerender();
+    setTimeout(() => { const n = document.querySelector(`.slot[data-j='${j}'] .fit-note`); if (n) n.textContent = r.note; }, 50); };
   if (q(".s-item")) { const inp = q(".s-item"); inp.onfocus = () => openPicker(inp, qq => ({ rows: itemRows(spByKey[M().sp], qq), html: itemPickerHtml }), v => { M().item = v; commit(); rerender(); });
     inp.onchange = e => { if (!PK) { M().item = e.target.value.trim(); commit(); rerender(); } }; }
   if (q(".s-ab")) q(".s-ab").onchange = e => { M().ability = e.target.value.trim(); commit(); rerender(); };
@@ -1781,6 +1784,49 @@ function partnerDetail(c, threats, mine, cond) {
         ${slots.length ? `<button class="btn ghost sm" data-useplan="${k}" style="margin-top:5px">Mettre dans l'équipe avec ce set</button>` : ""}</div>`; }).join("")}
     ${slots.length ? `<label class="f">à la place de <select id="pt-slot">${slots.map(([j, n]) => `<option value="${j}" ${n === "vide" ? "selected" : ""}>${j + 1}. ${esc(n)}</option>`).join("")}</select></label>` : ""}
     <p class="hint">Sets adverses : les plus joués. Objets testés : ${items.map(x => esc(x || "sans objet")).join(", ")} (seulement ceux qui existent dans Champions). Change l'objet pour tester n'importe lequel.</p>`;
+}
+
+// set adapté : garde les attaques choisies et complète avec ce que jouent les sets complets qui les ont
+// Pokémon principaux pour le set adapté : ceux de l'onglet Partenaire (★), sinon le 1er de l'équipe ; attaques distinctives = < 60 % de ses sets
+function fitContext(t, j) {
+  const mains = (PT.team === t.id ? PT.mains : [0]).filter(k => k !== j && t.mons[k] && t.mons[k].sp && spByKey[t.mons[k].sp] != null);
+  return mains.map(k => { const sp = spByKey[t.mons[k].sp], f = FULL[sp];
+    const mv = (t.mons[k].moves || []).filter(Boolean).map(n => D.mv.indexOf(n)).filter(x => x >= 0 && (!f || (f.mv.get(x) || 0) / f.n < 0.6));
+    return { sp, mv }; });
+}
+function fitSet(sp, want, ctx = [], usedItems = []) {
+  // ctx : Pokémon principaux de l'équipe [{sp, mv:[ids distinctifs]}] -> on regarde d'abord les sets joués à côté d'eux
+  const ids = want.map(n => D.mv.indexOf(n)).filter(x => x >= 0), unseen = want.filter(n => D.mv.indexOf(n) < 0), pass = baseFilter();
+  const tiers = [ctx.some(c => c.mv.length) ? { ctx, lbl: "full" } : null, ctx.length ? { ctx: ctx.map(c => ({ sp: c.sp, mv: [] })), lbl: "sp" } : null, { ctx: [], lbl: "" }].filter(Boolean);
+  const collect = (r, cx) => { const out = []; T.forEach((t, i) => { const m = t[5].find(x => x[0] === sp); if (!m || !m[5] || !r.every(x => m[4].includes(x))) return;
+    if (!cx.every(c => { const o = t[5].find(x => x[0] === c.sp); return o && c.mv.every(x => o[4].includes(x)); })) return; out.push([m, pass(t)]); }); return out; };
+  let req = ids.slice(), hits = [], tier = null;
+  outer: while (true) {
+    for (const tr of tiers) { const h = collect(req, tr.ctx), inF = h.filter(x => x[1]);
+      if (inF.length >= 3) { hits = inF; tier = tr; break outer; } if (h.length >= 3) { hits = h; tier = tr; break outer; } }
+    if (!req.length) break;
+    const freq = x => collect([x], []).length; req = req.slice().sort((a, b) => freq(b) - freq(a)).slice(0, -1);
+  }
+  const c = { it: new Map(), ab: new Map(), na: new Map(), mv: new Map() };
+  for (const [m] of hits) { [["it", m[1]], ["ab", m[2]], ["na", m[3]]].forEach(([k, v]) => v >= 0 && c[k].set(v, (c[k].get(v) || 0) + 1)); m[4].forEach(x => c.mv.set(x, (c.mv.get(x) || 0) + 1)); }
+  const top = map => sorted(map)[0], base = commonSet(sp), n = hits.length;
+  const moves = [...want]; for (const x of sorted(c.mv)) { if (moves.length >= 4) break; const nm = D.mv[x]; if (!moves.includes(nm)) moves.push(nm); }
+  for (const nm of base.moves) { if (moves.length >= 4) break; if (nm && !moves.includes(nm)) moves.push(nm); }
+  const itemPick = n ? sorted(c.it).map(x => D.it[x]).find(x => x && !usedItems.includes(x)) : null;
+  const set = { sp: SPK[sp], item: itemPick || (usedItems.includes(base.item) ? "" : base.item), ability: n ? D.ab[top(c.ab)] || base.ability : base.ability,
+    nature: n ? D.na[top(c.na)] || base.nature : base.nature, moves: [0, 1, 2, 3].map(k => moves[k] || ""), spv: [0, 0, 0, 0, 0, 0] };
+  // Stat Points : spreads du ladder compatibles avec les attaques (physique / spécial / Distorsion), sinon un spread type
+  const cats = set.moves.map(x => (MVI[x] || [])[1]), ph = cats.filter(x => x === "Physical").length, spc = cats.filter(x => x === "Special").length, tr = set.moves.includes("Trick Room");
+  const support = set.moves.filter(x => ["Perish Song", "Follow Me", "Rage Powder", "Trick Room", "Tailwind", "Helping Hand", "Will-O-Wisp", "Thunder Wave", "Spore", "Encore", "Yawn"].includes(x)).length;
+  const ok = v => (ph > spc ? v[1] >= 16 : spc > ph ? v[3] >= 16 : true) && (!tr || v[5] <= 8) && (support < 2 || v[0] >= 16);
+  const g = ingBySp[sp], spr = (g ? g.spr : []).map(([x, p]) => [parseSpread(x), p]).find(([v]) => ok(v));
+  if (spr) set.spv = spr[0];
+  else { const a = ph > spc ? 1 : spc > ph ? 3 : null; set.spv = a ? (tr ? [32, 0, 0, 0, 0, 0] : [2, 0, 0, 0, 0, 32]) : [32, 0, 2, 0, 32, 0]; if (a) set.spv[a] = 32; if (tr && a) set.spv[2] = 2; }
+  const dropped = ids.filter(x => !req.includes(x)).map(x => D.mv[x]).concat(unseen);
+  const ctxTxt = tier && tier.lbl ? ` joués avec ${ctx.map(c => SPN[c.sp] + (tier.lbl === "full" && c.mv.length ? " (" + c.mv.map(x => D.mv[x]).join(", ") + ")" : "")).join(" + ")}` : ctx.length ? " (aucun joué avec " + ctx.map(c => SPN[c.sp]).join(" + ") + " : sets généraux)" : "";
+  const note = n ? `Basé sur ${n} set${n > 1 ? "s" : ""} complet${n > 1 ? "s" : ""}${ctxTxt}${dropped.length ? ` (aucun set avec ${dropped.join(" + ")} en plus : contrainte relâchée)` : ""}. SP : ${spr ? "spread du ladder in-game" : "spread type"}.`
+    : `Aucun set connu avec ces attaques : objet / talent / nature du set courant, SP ${spr ? "du ladder" : "type"}.`;
+  return { set, note: note + (!set.item && n ? " Objet laissé vide : les objets joués avec ces attaques sont déjà portés dans l'équipe (Item Clause)." : "") };
 }
 const fighterSafe = m => m && m.sp && spByKey[m.sp] != null ? fighter(m) : null;
 let TSPD = { tw: false, tr: false, n: 25 };
