@@ -1674,6 +1674,12 @@ function survivePlan(cand, threats, cond, itemsTry) {
   return plans.sort((a, b) => b.cov.length - a.cov.length || a.tot - b.tot);
 }
 // plan offensif : minimum de SP en Atq / Atq. Spé pour 1HKO à coup sûr chaque menace (avec sa meilleure attaque)
+// bilan complet d'un set : ce que chaque menace lui fait, ce qu'il fait à chaque menace, vitesse
+function planEval(f0, pl, threats, cond) {
+  const f = fighter({ ...f0.set, item: pl.item, nature: pl.nat, spv: pl.spv });
+  return threats.map(t => { const take = bestHit(t.f, f, cond).best, deal = bestHit(f, t.f, cond).best;
+    return { t, take, deal, surv: !take || take.max < take.hp, ko: !!deal && deal.min >= deal.hp, ms: speedOf(f, CALC.tw), os: speedOf(t.f) }; });
+}
 function koPlan(cand, threats, cond, itemsTry) {
   const set0 = cand.set, ai = atkIdxOf(cand), un = ai === 1 ? 3 : 1;
   const nats = [...new Set([set0.nature || "Serious", natOf(ai, un), natOf(5, un)].filter(Boolean))], plans = [];
@@ -1764,9 +1770,15 @@ function partnerDetail(c, threats, mine, cond) {
       <label class="f">Objet <select id="pt-item"><option value="">Auto (essayer les plus utiles)</option>${itemOpts.map(x => `<option ${x === PT.item ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label></div>
     <p class="hint">${goal === "def" ? `Le minimum de Stat Points en PV / Déf / Déf. Spé pour survivre au <b>pire roll</b> de toutes les attaques de chaque menace (sans critique, conditions de l'onglet Calc). Le reste va dans ${SP_LBL[ai]} puis Vitesse.`
       : `Le minimum de Stat Points en ${SP_LBL[ai]} pour <b>1HKO à coup sûr</b> (même au plus petit roll) chaque menace avec ta meilleure attaque. Le reste va en Vitesse puis en PV.`} Une menace hors de portée est indiquée.${(PT.item === "Assault Vest" || items.includes("Assault Vest")) && hasStatus ? ` <span class="warn">Veste de Combat : remplace ${f.moves.filter(m => (MVI[m] || [])[1] === "Status").map(esc).join(", ")} par une attaque (pas de capacité de statut avec la Veste).</span>` : ""}</p>
-    ${plans.map((pl, k) => `<div class="pt-sp ${k === 0 && pl.cov.length ? "best" : ""}"><b>${esc(pl.item || "sans objet")}</b> · ${esc(pl.nat)} ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b>
-      <div style="font-size:12.5px;margin-top:3px">${goal === "def" ? "Encaisse" : "1HKO garanti sur"} : ${pl.cov.length ? goal === "off" ? pl.cov.map(i => `${esc(threats[i].f.mega || SPN[threats[i].sp])} <span class="mute">(${esc(pl.moves[i].move)})</span>`).join(", ") : pl.cov.map(i => esc(threats[i].f.mega || SPN[threats[i].sp])).join(", ") : "aucune"}${pl.cov.length < threats.length ? ` · <span class="bad">${goal === "def" ? "ne tient pas" : "pas de 1HKO garanti"} : ${threats.map((t, i) => [t, i]).filter(([, i]) => !pl.cov.includes(i)).map(([t, i]) => esc(t.f.mega || SPN[t.sp]) + (pl.top && pl.top[i] ? ` <span class="mute">(au mieux ${pl.top[i].pmin.toFixed(0)}–${pl.top[i].pmax.toFixed(0)}%)</span>` : "")).join(", ")}</span>` : ""}</div>
-      ${slots.length ? `<button class="btn ghost sm" data-useplan="${k}" style="margin-top:5px">Mettre dans l'équipe avec ce set</button>` : ""}</div>`).join("")}
+    ${plans.map((pl, k) => { const E = planEval(f, pl, threats, cond), nS = E.filter(e => e.surv).length, nK = E.filter(e => e.ko).length;
+      return `<div class="pt-sp ${k === 0 && pl.cov.length ? "best" : ""}"><div class="row" style="justify-content:space-between"><span><b>${esc(pl.item || "sans objet")}</b> · ${esc(f.set.ability || f.ability)} · ${esc(pl.nat)} ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b></span>
+        <span style="font-size:12.5px"><span class="pt-ic g" style="width:auto;padding:1px 6px">🛡 encaisse ${nS}/${E.length}</span> <span class="pt-ic ${nK ? "g" : "r"}" style="width:auto;padding:1px 6px">⚔ 1HKO ${nK}/${E.length}</span></span></div>
+        <div style="margin:3px 0 4px">${f.moves.map(mvChip).join("")}</div>
+        <table style="font-size:12.5px"><tbody>${E.map(e => `<tr><td style="padding:2px 6px">${spr(e.t.sp)} ${esc(e.t.f.mega || SPN[e.t.sp])}</td>
+          <td style="padding:2px 6px">${e.take ? `${esc(e.take.move)} <b class="${e.surv ? "good" : "bad"}">${e.take.pmin.toFixed(0)}–${e.take.pmax.toFixed(0)}%</b> ${e.surv ? "✓ tient" : e.take.ko1 < 1 ? `✗ ${Math.round(e.take.ko1 * 100)}% de 1HKO` : "✗ 1HKO"}` : `<span class="mute">ne peut rien</span>`}</td>
+          <td style="padding:2px 6px">${e.deal ? `${esc(e.deal.move)} <b class="${e.ko ? "good" : ""}">${e.deal.pmin.toFixed(0)}–${e.deal.pmax.toFixed(0)}%</b> ${e.ko ? "✓ 1HKO" : e.deal.ko1 ? `${Math.round(e.deal.ko1 * 100)}% de 1HKO` : ""}` : `<span class="mute">rien</span>`}</td>
+          <td style="padding:2px 6px" class="num">${e.ms > e.os ? `<span class="good">plus rapide</span>` : e.ms === e.os ? "égalité" : `<span class="bad">plus lent</span>`} <span class="mute">(${e.ms} / ${e.os})</span></td></tr>`).join("")}</tbody></table>
+        ${slots.length ? `<button class="btn ghost sm" data-useplan="${k}" style="margin-top:5px">Mettre dans l'équipe avec ce set</button>` : ""}</div>`; }).join("")}
     ${slots.length ? `<label class="f">à la place de <select id="pt-slot">${slots.map(([j, n]) => `<option value="${j}" ${n === "vide" ? "selected" : ""}>${j + 1}. ${esc(n)}</option>`).join("")}</select></label>` : ""}
     <p class="hint">Sets adverses : les plus joués. Objets testés : ${items.map(x => esc(x || "sans objet")).join(", ")} (seulement ceux qui existent dans Champions). Change l'objet pour tester n'importe lequel.</p>`;
 }
