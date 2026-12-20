@@ -1621,7 +1621,8 @@ function renderVsMeta(el, mine) {
 
 // ---------- Partenaire idéal : quel Pokémon couvre les menaces de mon (mes) Pokémon principal(aux) ?
 let PT = { team: null, mains: [0], thr: null, extra: [], removed: [], n: 5, cand: null, slot: null };
-const ITEMSET = new Set((D.items || []).map(x => x[0]));
+// objets de Champions : liste Silph + objets vus dans les équipes + nouveautés M-D (au cas où la liste Silph n'est pas encore à jour)
+const ITEMSET = new Set([...(D.items || []).map(x => x[0]), ...D.it, "Assault Vest", "Choice Band", "Choice Specs", "Weakness Policy", "Adrenaline Orb", "Flame Orb", "Toxic Orb", "Mirror Herb"].filter(Boolean));
 const natOf = (up, down) => Object.keys(NATURES).find(n => NATURES[n][0] === up && NATURES[n][1] === down);
 const atkIdxOf = f => { const dm = f.moves.map(x => MVI[x]).filter(m => m && m[1] !== "Status" && m[2]);
   return dm.filter(m => m[1] === "Physical").length >= dm.filter(m => m[1] === "Special").length ? 1 : 3; };
@@ -1672,6 +1673,22 @@ function survivePlan(cand, threats, cond, itemsTry) {
   }
   return plans.sort((a, b) => b.cov.length - a.cov.length || a.tot - b.tot);
 }
+// plan offensif : minimum de SP en Atq / Atq. Spé pour 1HKO à coup sûr chaque menace (avec sa meilleure attaque)
+function koPlan(cand, threats, cond, itemsTry) {
+  const set0 = cand.set, ai = atkIdxOf(cand), un = ai === 1 ? 3 : 1;
+  const nats = [...new Set([set0.nature || "Serious", natOf(ai, un), natOf(5, un)].filter(Boolean))], plans = [];
+  for (const item of itemsTry) for (const nat of nats) {
+    const need = threats.map(t => { for (let v = 0; v <= 32; v++) { const spv = [0, 0, 0, 0, 0, 0]; spv[ai] = v;
+      const f = fighter({ ...set0, item, nature: nat, spv }); const b = f.moves.map(mv => damage(f, t.f, mv, cond)).filter(d => d && !d.imm).sort((a, b) => b.min - a.min)[0];
+      if (b && b.min >= b.hp) return { v, move: b.move }; } return null; });
+    const top = threats.map(t => { const spv = [0, 0, 0, 0, 0, 0]; spv[ai] = 32; const f = fighter({ ...set0, item, nature: nat, spv });
+      return f.moves.map(mv => damage(f, t.f, mv, cond)).filter(d => d && !d.imm).sort((a, b) => b.pmax - a.pmax)[0] || null; });
+    const cov = need.map((x, k) => x ? k : -1).filter(k => k >= 0), atk = Math.max(0, ...cov.map(k => need[k].v));
+    const spv = [0, 0, 0, 0, 0, 0]; spv[ai] = cov.length ? atk : 32; let rest = 66 - spv[ai]; spv[5] = Math.min(32, rest); rest -= spv[5]; spv[0] = Math.min(32, rest);
+    plans.push({ item, nat, cov, tot: spv[ai], spv, moves: need, top });
+  }
+  return plans.sort((a, b) => b.cov.length - a.cov.length || a.tot - b.tot);
+}
 function partnerCands(mains, mine, threats, cond) {
   const mySp = new Set(mine.map(f => f.sp)), pool = [...new Set([...metaList(60).map(x => x.sp), ...ING.slice(0, 60).map(m => m.s)])].filter(sp => !mySp.has(sp));
   const base = baseFilter(), mainSp = mains.map(m => m.sp);
@@ -1711,17 +1728,27 @@ function renderPartner(el, mine) {
     <div id="pt-detail">${cur ? partnerDetail(cur, threats, mine, cond) : `<p class="hint">Clique sur un Pokémon pour voir le détail : ce qu'il encaisse, ce qu'il frappe, et le spread / l'objet nécessaires.</p>`}</div>` : ""}`;
   $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; renderTab(); });
   $$("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); const sp = +b.dataset.rm; PT.removed.push(sp); PT.extra = PT.extra.filter(x => x !== sp); renderTab(); });
-  $$("[data-cand]").forEach(r => r.onclick = e => { if (e.target.closest("[data-fiche]")) return; PT.cand = +r.dataset.cand; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  $$("[data-cand]").forEach(r => r.onclick = e => { if (e.target.closest("[data-fiche]")) return; PT.cand = +r.dataset.cand; PT.item = ""; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
   const ad = $("#pt-add"); if (ad) attachSpeciesPicker(ad, v => { const sp = findSp(v); if (sp != null) { PT.extra.push(sp); PT.removed = PT.removed.filter(x => x !== sp); } renderTab(); });
-  const ts = $("#pt-test"); if (ts) attachSpeciesPicker(ts, v => { const sp = findSp(v); if (sp != null) PT.cand = sp; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  const ts = $("#pt-test"); if (ts) attachSpeciesPicker(ts, v => { const sp = findSp(v); if (sp != null) { PT.cand = sp; PT.item = ""; } renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  $$("#pt-goal button").forEach(b => b.onclick = () => { PT.goal = b.dataset.g; renderTab(); setTimeout(() => $("#pt-goal")?.scrollIntoView({ block: "center" }), 0); });
+  const pi = $("#pt-item"); if (pi) pi.onchange = e => { PT.item = e.target.value; renderTab(); setTimeout(() => $("#pt-item")?.scrollIntoView({ block: "center" }), 0); };
   $$("[data-useplan]").forEach(b => b.onclick = () => { const [k, slot] = [+b.dataset.useplan, +$("#pt-slot").value]; const pl = PT.plans[k], c = cur;
     curTeam.mons[slot] = { sp: SPK[c.sp], item: pl.item || "", ability: c.f.set.ability || "", nature: pl.nat || "", moves: [0, 1, 2, 3].map(i => c.f.set.moves[i] || ""), spv: pl.spv.slice() };
     saveTeam(curTeam); PT.cand = null; renderEditor(); });
 }
 function partnerDetail(c, threats, mine, cond) {
-  const f = c.f, ai = atkIdxOf(f);
-  const items = [...new Set([f.set.item || "", ITEMSET.has("Assault Vest") && !f.moves.some(m => (MVI[m] || [])[1] === "Status") ? "Assault Vest" : null, f.nfe && ITEMSET.has("Eviolite") ? "Eviolite" : null].filter(x => x != null))];
-  const seen = new Set(), plans = survivePlan(f, threats, cond, items).filter(pl => { const k = pl.cov.join(",") + "|" + pl.tot; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3); PT.plans = plans;
+  const f = c.f, ai = atkIdxOf(f), goal = PT.goal || "def";
+  const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
+  const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
+  const auto = goal === "def" ? [f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"]
+    : [f.set.item || "", ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", "Expert Belt", typeItem];
+  const items = PT.item ? [PT.item] : [...new Set(auto.filter(x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x))))];
+  const seen = new Set(), plans = (goal === "def" ? survivePlan(f, threats, cond, items) : koPlan(f, threats, cond, items))
+    .filter(pl => { const k = pl.item + "|" + pl.cov.join(",") + "|" + pl.tot; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, PT.item ? 3 : 4); PT.plans = plans;
+  const hasStatus = f.moves.some(m => (MVI[m] || [])[1] === "Status");
+  const itemOpts = [...new Set([f.set.item, "Assault Vest", "Choice Band", "Choice Specs", "Choice Scarf", "Life Orb", "Expert Belt", "Focus Sash", "Sitrus Berry", "Eviolite", typeItem].filter(x => x && ITEMSET.has(x)))]
+    .concat([...ITEMSET].sort()).filter((x, i, a) => a.indexOf(x) === i);
   const rows = threats.map((t, k) => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best, ms = speedOf(f), os = speedOf(t.f);
     const spNeed = (() => { for (let v = 0; v <= 32; v++) { const sv = f.set.spv.slice(); sv[5] = v; if (speedOf(fighter({ ...f.set, spv: sv })) > os) return v; } return null; })();
     return `<tr><td>${mon(t.sp)}</td>
@@ -1732,13 +1759,16 @@ function partnerDetail(c, threats, mine, cond) {
   const slots = [...curTeam.mons.map((m, j) => [j, m && m.sp ? (SPN[spByKey[m.sp]] || m.sp) : "vide"])].filter(([j]) => !PT.mains.includes(j));
   return `<h3 style="margin-top:16px">${esc(f.mega || f.name)} face aux menaces <span class="mute" style="font:500 12px Inter">(set testé : ${esc(f.set.item || "sans objet")} · ${esc(f.ability)} · ${esc(f.set.nature || "neutre")} · ${(f.set.spv || []).map((v, k) => v ? v + " " + SP_LBL[k] : "").filter(Boolean).join(" / ") || "0 SP"})</span></h3>
     <table><thead><tr><th>Menace</th><th>Il te fait (sa meilleure attaque)</th><th>Tu lui fais</th><th class="num">Vitesse</th></tr></thead><tbody>${rows}</tbody></table>
-    <h3 style="margin-top:14px">Spread pour encaisser</h3>
-    <p class="hint">Le minimum de Stat Points en PV / Déf / Déf. Spé pour survivre au <b>pire roll</b> de toutes les attaques de chaque menace (sans critique, conditions de l'onglet Calc). Le reste va dans ${SP_LBL[ai]} puis Vitesse. Une menace impossible à encaisser est indiquée.</p>
+    <div class="row" style="margin-top:14px"><h3 style="margin:0">Spread et objet</h3>
+      <span class="seg" id="pt-goal"><button data-g="def" class="${goal === "def" ? "on" : ""}">🛡 Encaisser</button><button data-g="off" class="${goal === "off" ? "on" : ""}">⚔ 1HKO</button></span>
+      <label class="f">Objet <select id="pt-item"><option value="">Auto (essayer les plus utiles)</option>${itemOpts.map(x => `<option ${x === PT.item ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label></div>
+    <p class="hint">${goal === "def" ? `Le minimum de Stat Points en PV / Déf / Déf. Spé pour survivre au <b>pire roll</b> de toutes les attaques de chaque menace (sans critique, conditions de l'onglet Calc). Le reste va dans ${SP_LBL[ai]} puis Vitesse.`
+      : `Le minimum de Stat Points en ${SP_LBL[ai]} pour <b>1HKO à coup sûr</b> (même au plus petit roll) chaque menace avec ta meilleure attaque. Le reste va en Vitesse puis en PV.`} Une menace hors de portée est indiquée.${(PT.item === "Assault Vest" || items.includes("Assault Vest")) && hasStatus ? ` <span class="warn">Veste de Combat : remplace ${f.moves.filter(m => (MVI[m] || [])[1] === "Status").map(esc).join(", ")} par une attaque (pas de capacité de statut avec la Veste).</span>` : ""}</p>
     ${plans.map((pl, k) => `<div class="pt-sp ${k === 0 && pl.cov.length ? "best" : ""}"><b>${esc(pl.item || "sans objet")}</b> · ${esc(pl.nat)} ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b>
-      <div style="font-size:12.5px;margin-top:3px">Encaisse : ${pl.cov.length ? pl.cov.map(i => esc(threats[i].f.mega || SPN[threats[i].sp])).join(", ") : "aucune"}${pl.cov.length < threats.length ? ` · <span class="bad">ne tient pas : ${threats.filter((_, i) => !pl.cov.includes(i)).map(t => esc(t.f.mega || SPN[t.sp])).join(", ")}</span>` : ""}</div>
+      <div style="font-size:12.5px;margin-top:3px">${goal === "def" ? "Encaisse" : "1HKO garanti sur"} : ${pl.cov.length ? goal === "off" ? pl.cov.map(i => `${esc(threats[i].f.mega || SPN[threats[i].sp])} <span class="mute">(${esc(pl.moves[i].move)})</span>`).join(", ") : pl.cov.map(i => esc(threats[i].f.mega || SPN[threats[i].sp])).join(", ") : "aucune"}${pl.cov.length < threats.length ? ` · <span class="bad">${goal === "def" ? "ne tient pas" : "pas de 1HKO garanti"} : ${threats.map((t, i) => [t, i]).filter(([, i]) => !pl.cov.includes(i)).map(([t, i]) => esc(t.f.mega || SPN[t.sp]) + (pl.top && pl.top[i] ? ` <span class="mute">(au mieux ${pl.top[i].pmin.toFixed(0)}–${pl.top[i].pmax.toFixed(0)}%)</span>` : "")).join(", ")}</span>` : ""}</div>
       ${slots.length ? `<button class="btn ghost sm" data-useplan="${k}" style="margin-top:5px">Mettre dans l'équipe avec ce set</button>` : ""}</div>`).join("")}
     ${slots.length ? `<label class="f">à la place de <select id="pt-slot">${slots.map(([j, n]) => `<option value="${j}" ${n === "vide" ? "selected" : ""}>${j + 1}. ${esc(n)}</option>`).join("")}</select></label>` : ""}
-    <p class="hint">Sets adverses : les plus joués. ${f.nfe ? "Évoluroc testé car ce Pokémon peut encore évoluer. " : ""}Objets testés : ${items.map(x => esc(x || "actuel")).join(", ")} (seulement ceux qui existent dans Champions).</p>`;
+    <p class="hint">Sets adverses : les plus joués. Objets testés : ${items.map(x => esc(x || "sans objet")).join(", ")} (seulement ceux qui existent dans Champions). Change l'objet pour tester n'importe lequel.</p>`;
 }
 const fighterSafe = m => m && m.sp && spByKey[m.sp] != null ? fighter(m) : null;
 let TSPD = { tw: false, tr: false, n: 25 };
