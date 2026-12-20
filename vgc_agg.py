@@ -33,7 +33,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from itertools import combinations
 from pathlib import Path
 
 LIMITLESS_URL = os.environ.get("LIMITLESS_BASE_URL", "https://play.limitlesstcg.com/api").rstrip("/")
@@ -749,15 +750,15 @@ MOVE_FLAGS = (("contact", 1), ("punch", 2), ("bite", 4), ("slicing", 8), ("pulse
 
 def sync_pokedex(con, api: Api):
     """Pokédex Showdown (types, stats, poids) + drapeaux des attaques (contact, poing…, multi-coups) pour le calc."""
-    if _stale(con, "sd_pokedex2", 7):
+    if _stale(con, "sd_pokedex3", 7):
         try:
             dex = api.get("/pokedex.json")
             if dex:
-                slim = {k: {"num": v.get("num"), "name": v.get("name"), "types": v.get("types"), "w": v.get("weightkg"),
+                slim = {k: {"num": v.get("num"), "name": v.get("name"), "types": v.get("types"), "w": v.get("weightkg"), "nfe": 1 if v.get("evos") else 0,
                             "bs": [v.get("baseStats", {}).get(s) for s in ("hp", "atk", "def", "spa", "spd", "spe")]}
                         for k, v in dex.items() if isinstance(v, dict) and (v.get("num") or 0) > 0}
                 kv_put(con, "sd_pokedex", slim)
-                kv_put(con, "sd_pokedex2", 1)
+                kv_put(con, "sd_pokedex3", 1)
                 log.info("[Pokédex] %d espèces (types, stats de base, poids).", len(slim))
         except Exception as e:
             log.warning("[Pokédex] indisponible (%s).", e)
@@ -953,6 +954,7 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
                            "mega": [[x.get("label"), x.get("stone"), x.get("types"), x.get("stats"), x.get("ability")]
                                     for x in m.get("mega") or []]})
     weights = [(by_key.get(k) or {}).get("w") for k in sp_keys]
+    nfe = [(by_key.get(k) or {}).get("nfe", 0) for k in sp_keys]  # peut encore évoluer (Évoluroc)
     _, mvflags = kv_get(con, "sd_moves")
     for i, k in enumerate(sp_keys):  # types/stats des espèces absentes du ladder
         if i not in types and k in by_key:
@@ -965,13 +967,145 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         "rid": rids,
         "ingame": {"at": at.strftime("%Y-%m-%d %H:%M UTC") if at else None, "mons": ingame},
         "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
-        "mvinfo": mvinfo, "mvf": mvflags or {}, "spw": weights, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
+        "mvinfo": mvinfo, "mvf": mvflags or {}, "spw": weights, "spnfe": nfe, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
         "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days or (utcnow() - since).days + 1,
                  "since": since.strftime("%Y-%m-%d"), "sdSince": sd_since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating, "sdMinRatingNew": sd_min_rating_new if new_ts != float("inf") else None, "newReg": REGULATIONS[-1][1],
                  "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
         "sp": [[k, n] for k, n in zip(sp_keys, SP.names)], "mv": MV.names, "it": IT.names, "ab": AB.names,
         "na": NA.names, "fm": FM.names, "ev": events, "teams": teams, "games": games,
     }
+
+
+
+# --------------------------------------------------------------------------- Données pour le coach IA (VGC Coach)
+def build_coach(data: dict, recent_days: int = 30):
+    """Résumé compact des données (Markdown lisible + JSON détaillé) pour un assistant IA.
+
+    Par régulation : usage, win rate, sets complets (objets, attaques, talents, natures), duos et trios,
+    meilleures équipes de tournoi (pastes), ladder in-game (Silph : rang, spreads de Stat Points)."""
+    SPN = [n for _, n in data["sp"]]
+    IT, MV, AB, NA, FMN = data["it"], data["mv"], data["ab"], data["na"], data["fm"]
+    teams, games, ev = data["teams"], data["games"], data["ev"]
+    W, L = [0] * len(teams), [0] * len(teams)
+    for a, b, w in games:
+        if w == 0:
+            W[a] += 1; L[b] += 1
+        else:
+            W[b] += 1; L[a] += 1
+    max_day = data["meta"]["maxDay"]
+    wr = lambda w, l: round(100 * w / (w + l), 1) if w + l else None
+    pct = lambda c, n: round(100 * c / n, 1) if n else 0
+    name = lambda arr, i: arr[i] if 0 <= i < len(arr) else None
+
+    def summarize(idx):
+        n = len(idx)
+        use, sets = defaultdict(lambda: [0, 0, 0]), defaultdict(lambda: {"n": 0, "it": Counter(), "mv": Counter(), "ab": Counter(), "na": Counter()})
+        pairs, trios = defaultdict(lambda: [0, 0, 0]), defaultdict(lambda: [0, 0, 0])
+        for i in idx:
+            t = teams[i]
+            sps = sorted({m[0] for m in t[5]})
+            for m in t[5]:
+                u = use[m[0]]; u[0] += 1; u[1] += W[i]; u[2] += L[i]
+                if m[5]:
+                    st = sets[m[0]]; st["n"] += 1
+                    for k, v in (("it", m[1]), ("ab", m[2]), ("na", m[3])):
+                        if v >= 0:
+                            st[k][v] += 1
+                    st["mv"].update(m[4])
+            for x in combinations(sps, 2):
+                c = pairs[x]; c[0] += 1; c[1] += W[i]; c[2] += L[i]
+            for x in combinations(sps, 3):
+                c = trios[x]; c[0] += 1; c[1] += W[i]; c[2] += L[i]
+        mons = []
+        for sp, (c, w, l) in sorted(use.items(), key=lambda kv: -kv[1][0])[:80]:
+            st = sets.get(sp)
+            top = lambda cnt, arr, k: [[name(arr, x), pct(v, st["n"])] for x, v in cnt.most_common(k)] if st and st["n"] else []
+            mons.append({"pokemon": SPN[sp], "usage": pct(c, n), "teams": c, "wins": w, "losses": l, "winrate": wr(w, l),
+                         "full_sets": st["n"] if st else 0, "items": top(st["it"], IT, 5) if st else [],
+                         "moves": top(st["mv"], MV, 8) if st else [], "abilities": top(st["ab"], AB, 3) if st else [],
+                         "natures": top(st["na"], NA, 4) if st else []})
+        core = lambda d, k, mn: [{"pokemon": [SPN[x] for x in key], "teams": c, "usage": pct(c, n), "winrate": wr(w, l)}
+                                 for key, (c, w, l) in sorted(d.items(), key=lambda kv: -kv[1][0]) if c >= mn][:k]
+        return {"teams": n, "pokemon": mons, "pairs": core(pairs, 40, 5), "trios": core(trios, 25, 5)}
+
+    def paste(t):
+        out = []
+        for m in t[5]:
+            head = SPN[m[0]] + (f" @ {name(IT, m[1])}" if m[1] >= 0 else "")
+            lines = [head] + ([f"Ability: {name(AB, m[2])}"] if m[2] >= 0 else []) + ["Level: 50"] \
+                + ([f"{name(NA, m[3])} Nature"] if m[3] >= 0 else []) + [f"- {name(MV, x)}" for x in m[4]]
+            out.append("\n".join(lines))
+        return "\n\n".join(out)
+
+    regs = {}
+    for f, label in enumerate(FMN):
+        all_i = [i for i, t in enumerate(teams) if t[4] == f]
+        if not all_i:
+            continue
+        rec_i = [i for i in all_i if teams[i][2] >= max_day - recent_days]
+        tour_i = [i for i in all_i if teams[i][0] == 0]
+        # meilleures équipes : top 8 des tournois d'au moins 16 joueurs, les plus récents d'abord
+        best = [i for i in tour_i if teams[i][3] and teams[i][3] <= 8 and (ev[teams[i][1]][2] or 0) >= 16]
+        best.sort(key=lambda i: (-teams[i][2], teams[i][3]))
+        top_teams = [{"event": ev[teams[i][1]][0], "date": ev[teams[i][1]][1], "players": ev[teams[i][1]][2],
+                      "official": bool(ev[teams[i][1]][5]), "placing": teams[i][3], "record": f"{W[i]}-{L[i]}",
+                      "url": ev[teams[i][1]][6], "pokemon": [SPN[m[0]] for m in teams[i][5]], "paste": paste(teams[i])} for i in best[:40]]
+        regs[label] = {"all": summarize(all_i), "recent": summarize(rec_i) if rec_i and len(rec_i) < len(all_i) else None,
+                       "sources": {"tournaments": sum(1 for i in all_i if teams[i][0] == 0), "showdown": sum(1 for i in all_i if teams[i][0] == 1),
+                                   "events": len({teams[i][1] for i in tour_i})},
+                       "first_day": str(date.fromordinal(date(1970, 1, 1).toordinal() + min(teams[i][2] for i in all_i))),
+                       "top_teams": top_teams}
+    ladder = []
+    for g in data["ingame"]["mons"][:80]:
+        ladder.append({"rank": g["r"], "pokemon": SPN[g["s"]], "rank_change": g.get("rd"), "items": g["it"][:4], "moves": g["mv"][:8],
+                       "abilities": g["ab"][:3], "natures": g["na"][:3], "stat_point_spreads": g["spr"][:4],
+                       "megas": [x[0] for x in g.get("mega") or []]})
+    ladder.sort(key=lambda x: x["rank"] or 999)
+    meta = {"generated": data["meta"]["generated"], "data_since": data["meta"]["since"], "showdown_since": data["meta"]["sdSince"],
+            "showdown_min_elo": data["meta"]["sdMinRating"], "showdown_min_elo_new_regulation": data["meta"].get("sdMinRatingNew"),
+            "current_regulation": REGULATIONS[-1][1], "current_regulation_start": REGULATIONS[-1][0],
+            "ladder_snapshot": data["ingame"]["at"], "recent_days": recent_days,
+            "notes": ["usage = % des équipes de la régulation qui contiennent le Pokémon",
+                      "winrate = victoires/défaites des équipes qui le contiennent (matchs de tournoi + replays Showdown)",
+                      "les sets (objets, attaques, talents, natures) ne comptent que les sets complets (tournois, open team sheets)",
+                      "Stat Points : seul le ladder in-game (Silph Scope) les publie ; 1 SP = +1 stat au niveau 50, 66 au total, 32 max par stat"]}
+    js = {"meta": meta, "regulations": regs, "ingame_ladder": ladder}
+
+    # ----- Markdown
+    o = [f"# Données méta Pokémon Champions (VGC doubles)", "",
+         f"Générées le {meta['generated']} par l'agrégateur personnel (Limitless, événements officiels RK9, replays Showdown, ladder in-game Silph Scope).",
+         f"Régulation en cours : **{meta['current_regulation']}** depuis le {meta['current_regulation_start']}. "
+         f"Showdown : Elo ≥ {meta['showdown_min_elo']}" + (f" (≥ {meta['showdown_min_elo_new_regulation']} pour la nouvelle régulation)" if meta["showdown_min_elo_new_regulation"] else "")
+         + f", depuis le {meta['showdown_since']}.", ""] + [f"- {x}" for x in meta["notes"]] + [""]
+    order = sorted(regs, key=lambda k: k != meta["current_regulation"])
+    for label in order:
+        R = regs[label]; cur = label == meta["current_regulation"]
+        S = R["all"]
+        o += [f"## Régulation {label}" + (" (en cours)" if cur else ""), "",
+              f"{S['teams']} équipes depuis le {R['first_day']} : {R['sources']['tournaments']} de tournois ({R['sources']['events']} événements), {R['sources']['showdown']} de Showdown.", ""]
+        k = 50 if cur else 25
+        o += [f"### Usage et sets ({label})", "", "| # | Pokémon | Usage | WR | Objets | Attaques | Talent | Nature |", "|---|---|---|---|---|---|---|---|"]
+        f2 = lambda lst, k: ", ".join(f"{a} {b:.0f}%" for a, b in lst[:k]) or "–"
+        for j, m in enumerate(S["pokemon"][:k], 1):
+            o.append(f"| {j} | {m['pokemon']} | {m['usage']}% | {m['winrate'] if m['winrate'] is not None else '–'}% | {f2(m['items'], 3)} | {f2(m['moves'], 6)} | {f2(m['abilities'], 1)} | {f2(m['natures'], 2)} |")
+        o += ["", f"### Duos les plus joués ({label})", "", "| Duo | Équipes | Usage | WR |", "|---|---|---|---|"]
+        o += [f"| {' + '.join(c['pokemon'])} | {c['teams']} | {c['usage']}% | {c['winrate']}% |" for c in S["pairs"][:25 if cur else 12]]
+        o += ["", f"### Trios les plus joués ({label})", "", "| Trio | Équipes | Usage | WR |", "|---|---|---|---|"]
+        o += [f"| {' + '.join(c['pokemon'])} | {c['teams']} | {c['usage']}% | {c['winrate']}% |" for c in S["trios"][:15 if cur else 8]]
+        if R["top_teams"]:
+            o += ["", f"### Équipes du top 8 récentes ({label}, tournois ≥ 16 joueurs)", ""]
+            for t in R["top_teams"][:20 if cur else 8]:
+                o.append(f"- #{t['placing']}/{t['players']} {t['event']} ({t['date']}{', officiel' if t['official'] else ''}, {t['record']}) : {' / '.join(t['pokemon'])}")
+        o.append("")
+    if ladder:
+        o += [f"## Ladder classé in-game (Doubles, capturé le {meta['ladder_snapshot']})", "",
+              "| Rang | Pokémon | Objet | Attaques | Nature | Spread (SP) |", "|---|---|---|---|---|---|"]
+        for g in ladder[:40]:
+            pr = lambda lst, k=1: ", ".join(f"{a} {b:.0f}%" for a, b in (lst or [])[:k]) or "–"
+            o.append(f"| {g['rank']} | {g['pokemon']}{' (Méga possible)' if g['megas'] else ''} | {pr(g['items'])} | {pr(g['moves'], 5)} | {pr(g['natures'])} | {pr(g['stat_point_spreads'])} |")
+        o.append("")
+    o += ["Détail complet (tous les Pokémon, pastes des équipes, sets du ladder) : coach.json, à côté de ce fichier."]
+    return "\n".join(o), js
 
 
 # --------------------------------------------------------------------------- CLI
@@ -1027,6 +1161,12 @@ def cmd_report(a):
     log.info("Rapport écrit : %s — %d équipes (%d Limitless, %d Showdown), %d matchs, %.1f Mo",
              a.out, len(data["teams"]), len(data["teams"]) - n_sd, n_sd, len(data["games"]),
              Path(a.out).stat().st_size / 1e6)
+    md, js = build_coach(data)
+    out_dir = Path(a.out).parent
+    (out_dir / "coach.md").write_text(md, encoding="utf-8")
+    (out_dir / "coach.json").write_text(json.dumps(js, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    log.info("Données coach écrites : coach.md (%.0f Ko), coach.json (%.0f Ko)",
+             (out_dir / "coach.md").stat().st_size / 1e3, (out_dir / "coach.json").stat().st_size / 1e3)
     if Path(a.out).stat().st_size > 25e6:
         log.warning("Rapport lourd (%.0f Mo) : il sera lent sur téléphone. Augmente --sd-min-rating ou réduis --sd-days.",
                     Path(a.out).stat().st_size / 1e6)
