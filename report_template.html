@@ -1602,6 +1602,21 @@ function vmRows(list) {
       <span class="vm-bar"><i style="width:${Math.min(100, d.pmax)}%;background:${vmColor(d.pmax)};opacity:.45"></i><i style="width:${Math.min(100, d.pmin)}%;background:${vmColor(d.pmax)}"></i></span>
       <span class="pc" style="color:${d.pmax >= 100 ? "#d23c31" : d.pmax >= 50 ? "#c77d00" : "var(--mute)"}">${d.pmin.toFixed(0)}–${d.pmax.toFixed(0)}%</span></div>`).join("") + (imm.length ? `<div class="mute" style="font-size:11px">Immunisé : ${imm.map(esc).join(", ")}</div>` : "");
 }
+// spread défensif optimal pour le Pokémon sélectionné contre la liste de méta affichée
+function vmOptimize(me, threats, cond) {
+  const set = me.set, spv = set.spv || [0, 0, 0, 0, 0, 0], ai = atkIdxOf(me), un = ai === 1 ? 3 : 1, cur = set.nature || "Serious";
+  const nt = NATURES[cur] || [], keepUp = nt[0] && nt[0] !== 2 && nt[0] !== 4 ? nt[0] : null;  // garde le + de la nature actuelle (ex. Modest +SpA)
+  const nats = [...new Set([cur, natOf(2, un), natOf(4, un), keepUp ? natOf(keepUp, nt[1] === 2 || nt[1] === 4 ? un : nt[1]) : null].filter(Boolean))];
+  const before = threats.filter(t => { const b = bestHit(t.f, me, cond).best; return !b || b.max < b.hp; }).length;
+  const plans = survivePlan(me, threats, cond, [me.item], { reserve: spv, rest: "bulk", nats });
+  plans.sort((a, b) => b.cov.length - a.cov.length || (b.nat === cur) - (a.nat === cur) || a.tot - b.tot);
+  const pl = plans[0], ev = planEval(me, pl, threats, cond), after = ev.filter(e => e.surv).length, lost = ev.filter(e => !e.surv).map(e => e.t.f.mega || SPN[e.t.sp]);
+  const html = `<b>${esc(pl.nat)}</b> ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b>
+    → encaisse <b class="good">${after}</b> / ${threats.length} <span class="mute">(ton spread actuel : ${before})</span>
+    ${after > before ? `<button class="btn sm" id="vm-opt-apply" style="margin-left:6px">Appliquer à ${esc(me.name)}</button>` : `<span class="good" style="margin-left:6px">ton spread fait déjà aussi bien (avec cette Vitesse et ces SP d'attaque)</span>`}
+    ${lost.length ? `<div class="mute" style="font-size:12px;margin-top:3px">Ne tient toujours pas : ${lost.map(esc).join(", ")}</div>` : ""}`;
+  return { key: ACT + "|" + JSON.stringify(curTeam.mons[ACT]), plan: pl, html };
+}
 function renderVsMeta(el, mine) {
   const me = fighterSafe(curTeam.mons[ACT]) || mine[0], cond = { ...CALC };
   const opp = metaList(VM.n).filter(x => x.sp !== me.sp).map(x => ({ ...x, f: fighter(commonSet(x.sp)) })).filter(x => x.f);
@@ -1632,7 +1647,11 @@ function renderVsMeta(el, mine) {
       ${sel("vm-i", "Intimidation", "intim", [["auto", "Auto"], ["", "non"], ["always", "toujours −1"]])}
       ${[["spread", "Zone ×0.75"], ["helping", "Coup d'Main"], ["crit", "Critique"], ["screens", "Écran"], ["tw", "Vent Arrière (moi)"], ["tr", "Distorsion"]].map(([k, t]) => `<label class="f"><input type="checkbox" data-vmc="${k}" ${CALC[k] ? "checked" : ""}> ${t}</label>`).join("")}</div></details>
     <p class="hint" style="margin:0 0 8px">${sum} Set adverse : le plus joué (ladder in-game, sinon tournois). Barre foncée = dégât minimum, claire = maximum ; % des PV. ${VM.mode === "off" ? "Vert = 1HKO garanti, orange = 1HKO possible." : VM.mode === "def" ? "Rouge = il te 1HKO à coup sûr, orange = plus de 50%." : ""}</p>
+    ${VM.mode === "def" ? `<div class="pt-sp" id="vm-opt" style="margin:0 0 8px">${VM.opt && VM.opt.key === ACT + "|" + JSON.stringify(curTeam.mons[ACT]) ? VM.opt.html
+      : `<button class="btn sm" id="vm-opt-go">🛡 Trouver le spread qui encaisse le plus de ces ${opp.length} Pokémon</button> <span class="mute" style="font-size:12px">garde ta Vitesse et tes SP d'attaque, essaie ta nature et les natures +Déf / +Déf. Spé</span>`}</div>` : ""}
     <div class="vm-grid">${cards.map(c => c.html).join("")}</div>`;
+  const og = $("#vm-opt-go"); if (og) og.onclick = () => { og.textContent = "Calcul…"; setTimeout(() => { VM.opt = vmOptimize(me, opp.map(o => ({ sp: o.sp, f: o.f })), cond); renderTab(); }, 20); };
+  const oa = $("#vm-opt-apply"); if (oa) oa.onclick = () => { const m = curTeam.mons[ACT]; m.spv = VM.opt.plan.spv.slice(); m.nature = VM.opt.plan.nat; VM.opt = null; saveTeam(curTeam); renderActiveSlot(); renderStrip(); renderTab(); };
   $$("#vm-mode button").forEach(b => b.onclick = () => { VM.mode = b.dataset.m; renderTab(); });
   $("#vm-src").onchange = e => { VM.src = e.target.value; renderTab(); }; $("#vm-n").onchange = e => { VM.n = +e.target.value; renderTab(); }; $("#vm-sort").onchange = e => { VM.sort = e.target.value; renderTab(); };
   [["#vm-w", "weather"], ["#vm-t", "terrain"], ["#vm-i", "intim"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.value; renderTab(); });
@@ -1661,9 +1680,11 @@ function partnerThreats(mains, mine) {
   return [...out.values()].sort((a, b) => b.score - a.score);
 }
 // besoin défensif : pour chaque menace, dégât max (toutes ses attaques) selon l'investissement en Déf / Déf. Spé
-function survivePlan(cand, threats, cond, itemsTry) {
-  const set0 = cand.set, ai = atkIdxOf(cand), un = ai === 1 ? 3 : 1;
-  const nats = [...new Set([set0.nature || "Serious", natOf(2, un), natOf(4, un)].filter(Boolean))];
+function survivePlan(cand, threats, cond, itemsTry, opts = {}) {
+  // opts.reserve : SP gardés tels quels [atk, spa, spe] (ex. la Vitesse choisie) ; opts.rest = "bulk" : le reste va en PV / défenses
+  const set0 = cand.set, ai = atkIdxOf(cand), un = ai === 1 ? 3 : 1, res = opts.reserve || null;
+  const budget = 66 - (res ? res[1] + res[3] + res[5] : 0);
+  const nats = opts.nats || [...new Set([set0.nature || "Serious", natOf(2, un), natOf(4, un)].filter(Boolean))];
   const plans = [];
   for (const item of itemsTry) for (const nat of nats) {
     const mk = spv => fighter({ ...set0, item, nature: nat, spv });
@@ -1681,15 +1702,17 @@ function survivePlan(cand, threats, cond, itemsTry) {
     while (keep.length) {
       let cur = null;
       for (let h = 0; h <= 32; h++) { const H = hpOf(h), d = need(phys, keep, H), sd = need(spec, keep, H);
-        if (d == null || sd == null) continue; const tot = h + d + sd; if (tot <= 66 && (!cur || tot < cur.tot)) cur = { h, d, sd, tot }; }
+        if (d == null || sd == null) continue; const tot = h + d + sd; if (tot <= budget && (!cur || tot < cur.tot)) cur = { h, d, sd, tot }; }
       if (cur) { best = cur; break; }
       // impossible : on retire la menace la plus exigeante
       let worst = -1, wv = -1; keep.forEach(k => { const H = hpOf(32), v = (need(phys, [k], H) ?? 99) + (need(spec, [k], H) ?? 99); if (v > wv) { wv = v; worst = k; } });
       keep = keep.filter(k => k !== worst);
     }
     if (!best) { plans.push({ item, nat, cov: [], tot: 0, spv: set0.spv || [0, 0, 0, 0, 0, 0] }); continue; }
-    const spv = [best.h, 0, best.d, 0, best.sd, 0]; let rest = 66 - best.tot;
-    const a = Math.min(32, rest); spv[ai] = a; rest -= a; spv[5] = Math.min(32, rest);
+    const spv = [best.h, 0, best.d, 0, best.sd, 0]; let rest = budget - best.tot;
+    if (res) { spv[1] = res[1]; spv[3] = res[3]; spv[5] = res[5];
+      for (const k of [0, 4, 2]) { const add = Math.min(32 - spv[k], rest); spv[k] += add; rest -= add; } }  // le reste : PV, puis Déf. Spé, puis Déf
+    else { const a = Math.min(32, rest); spv[ai] = a; rest -= a; spv[5] = Math.min(32, rest); }
     plans.push({ item, nat, cov: keep, tot: best.tot, spv });
   }
   return plans.sort((a, b) => b.cov.length - a.cov.length || a.tot - b.tot);
@@ -1836,13 +1859,15 @@ function fitSet(sp, want, ctx = [], usedItems = []) {
   // Stat Points : spreads du ladder compatibles avec les attaques (physique / spécial / Distorsion), sinon un spread type
   const cats = set.moves.map(x => (MVI[x] || [])[1]), ph = cats.filter(x => x === "Physical").length, spc = cats.filter(x => x === "Special").length, tr = set.moves.includes("Trick Room");
   const support = set.moves.filter(x => ["Perish Song", "Follow Me", "Rage Powder", "Trick Room", "Tailwind", "Helping Hand", "Will-O-Wisp", "Thunder Wave", "Spore", "Encore", "Yawn"].includes(x)).length;
-  const ok = v => (ph > spc ? v[1] >= 16 : spc > ph ? v[3] >= 16 : true) && (!tr || v[5] <= 8) && (support < 2 || v[0] >= 16);
+  const tanky = support >= 2 || set.moves.includes("Perish Song");
+  const ok = v => (tanky ? v[0] >= 16 : (ph > spc ? v[1] >= 16 : spc > ph ? v[3] >= 16 : true)) && (!tr || v[5] <= 8);
   const g = ingBySp[sp], spr = (g ? g.spr : []).map(([x, p]) => [parseSpread(x), p]).find(([v]) => ok(v));
   if (spr) set.spv = spr[0];
+  else if (tanky) set.spv = [32, 0, 9, 0, 25, 0];  // tank : PV max, le reste en défenses (à affiner avec l'optimiseur de Vs méta)
   else { const a = ph > spc ? 1 : spc > ph ? 3 : null; set.spv = a ? (tr ? [32, 0, 0, 0, 0, 0] : [2, 0, 0, 0, 0, 32]) : [32, 0, 2, 0, 32, 0]; if (a) set.spv[a] = 32; if (tr && a) set.spv[2] = 2; }
   const dropped = ids.filter(x => !req.includes(x)).map(x => D.mv[x]).concat(unseen);
   const ctxTxt = tier && tier.lbl ? ` joués avec ${ctx.map(c => SPN[c.sp] + (tier.lbl === "full" && c.mv.length ? " (" + c.mv.map(x => D.mv[x]).join(", ") + ")" : "")).join(" + ")}` : ctx.length ? " (aucun joué avec " + ctx.map(c => SPN[c.sp]).join(" + ") + " : sets généraux)" : "";
-  const note = n ? `Basé sur ${n} set${n > 1 ? "s" : ""} complet${n > 1 ? "s" : ""}${ctxTxt}${dropped.length ? ` (aucun set avec ${dropped.join(" + ")} en plus : contrainte relâchée)` : ""}. SP : ${spr ? "spread du ladder in-game" : "spread type"}.`
+  const note = n ? `Basé sur ${n} set${n > 1 ? "s" : ""} complet${n > 1 ? "s" : ""}${ctxTxt}${dropped.length ? ` (aucun set avec ${dropped.join(" + ")} en plus : contrainte relâchée)` : ""}. SP : ${spr ? "spread du ladder in-game" : tanky ? "spread tank par défaut, à affiner avec « Trouver le spread » dans Vs méta" : "spread type"}.`
     : `Aucun set connu avec ces attaques : objet / talent / nature du set courant, SP ${spr ? "du ladder" : "type"}.`;
   return { set, note: note + (!set.item && n ? " Objet laissé vide : les objets joués avec ces attaques sont déjà portés dans l'équipe (Item Clause)." : "") };
 }
