@@ -161,12 +161,19 @@
   .pt-ic.g { background:#dff5e8; color:#1e8a4f; } .pt-ic.o { background:#fff0d6; color:#b86e00; } .pt-ic.r { background:#fde2df; color:#c2382d; }
   .pt-sp { border:2px solid var(--line); border-radius:10px; padding:8px 10px; margin:6px 0; background:#fbfdff; }
   .pt-sp.best { border-color:#2fb36b; background:#f3fbf6; }
-  .vm-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(270px, 1fr)); gap:8px; }
-  .vm-card { border:2px solid var(--line); border-radius:10px; padding:7px 9px; background:#fff; }
+  .tstrip { display:grid; grid-template-columns:repeat(6, 1fr); gap:8px; margin:10px 0; }
+  .tchip { border:2px solid var(--line); background:#fff; border-radius:12px; padding:6px 4px; display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; font:600 12.5px Inter, sans-serif; min-height:96px; justify-content:center; }
+  .tchip img { width:52px; height:52px; } .tchip.on { border-color:#1f2a37; box-shadow:0 3px 0 #1f2a37; } .tchip span .type { font-size:9px; padding:0 4px; }
+  .tm-main { display:grid; grid-template-columns:minmax(340px, 400px) 1fr; gap:12px; align-items:start; }
+  .tm-right { margin:0; max-height:calc(100vh - 90px); overflow:auto; position:sticky; top:76px; }
+  @media (max-width: 1000px) { .tm-main { grid-template-columns:1fr; } .tm-right { max-height:none; position:static; } .tstrip { grid-template-columns:repeat(3, 1fr); } }
+  .vm-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(235px, 1fr)); gap:7px; }
+  .vm-card { border:2px solid var(--line); border-radius:10px; padding:5px 8px 6px; background:#fff; }
   .vm-card.k1 { border-color:#e2574c; background:#fff6f5; } .vm-card.k2 { border-color:#f0a020; background:#fffaf0; } .vm-card.ok { border-color:#2fb36b; background:#f3fbf6; }
   .vm-head { display:flex; align-items:center; gap:6px; font-weight:600; font-size:13px; margin-bottom:3px; }
-  .vm-head img { width:30px; height:30px; } .vm-role { font:500 10.5px Inter, sans-serif; color:var(--mute); background:#f1f4f8; border-radius:5px; padding:1px 6px; }
-  .vm-mv { display:grid; grid-template-columns:96px 1fr 74px; gap:6px; align-items:center; font-size:12px; margin:2px 0; }
+  .vm-head img { width:28px; height:28px; margin:-2px 0; } .vm-head > span.link { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex-shrink:0; max-width:62%; }
+  .vm-head .vm-role { white-space:nowrap; font-size:10px; overflow:hidden; text-overflow:ellipsis; min-width:0; } .vm-role { font:500 10.5px Inter, sans-serif; color:var(--mute); background:#f1f4f8; border-radius:5px; padding:1px 6px; }
+  .vm-mv { display:grid; grid-template-columns:92px 1fr 62px; gap:5px; align-items:center; font-size:11.5px; margin:1px 0; line-height:1.35; }
   .vm-mv .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .vm-mv .pc { text-align:right; font:600 12px var(--num); }
   .vm-bar { height:7px; border-radius:4px; background:#e9eef4; position:relative; overflow:hidden; } .vm-bar i { position:absolute; left:0; top:0; bottom:0; border-radius:4px; }
   .vm-pick { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
@@ -1472,7 +1479,7 @@ $("#tm-export-all").onclick = () => { const a = document.createElement("a"); a.h
 $("#tm-import-file").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const arr = JSON.parse(await f.text());
   arr.forEach(t => { if (t && t.mons) { if (TEAMS.some(x => x.id === t.id)) t.id = uid(); TEAMS.push(t); } }); persist(); renderTeamList(); } catch (err) { $("#teams-store-warn").innerHTML = `<div class="notice">Fichier illisible.</div>`; } e.target.value = ""; };
 
-let curTeam = null, TAB = "partner", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 8 };
+let curTeam = null, TAB = "vsmeta", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 8 };
 function openTeam(id) { curTeam = TEAMS.find(t => t.id === id); if (!curTeam) return; renderEditor(); $("#tm-editor").scrollIntoView({ behavior: "smooth" }); }
 function renderEditor() {
   const t = curTeam, el = $("#tm-editor");
@@ -1481,9 +1488,10 @@ function renderEditor() {
       <button class="btn ghost" id="tm-paste">Exporter le paste</button><button class="btn ghost" id="tm-dup">Dupliquer</button>
       <button class="btn red" id="tm-del">Supprimer</button><button class="btn ghost" id="tm-close">Fermer</button></div>
     <div id="tm-paste-out"></div></div>
-    <div class="slots">${t.mons.map((m, j) => slotHtml(m, j)).join("")}</div>
-    <div class="card c-purple" style="margin-top:14px"><h2>Analyse <span class="seg" id="tm-tabs" style="margin-left:auto"><button data-t="partner">Partenaire idéal</button><button data-t="vsmeta">Vs méta</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></h2>
-      <div id="tm-tab"></div></div>`;
+    <div class="tstrip" id="tm-strip"></div>
+    <div class="tm-main"><div id="tm-slot"></div>
+      <div class="card c-purple tm-right"><div class="row" style="margin-bottom:6px"><span class="seg" id="tm-tabs"><button data-t="vsmeta">Vs méta</button><button data-t="partner">Partenaire idéal</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></div>
+      <div id="tm-tab"></div></div></div>`;
   $("#tm-name").oninput = e => { t.name = e.target.value; saveTeam(t); renderTeamList(); };
   $("#tm-close").onclick = () => { el.innerHTML = ""; curTeam = null; };
   $("#tm-del").onclick = () => { const b = $("#tm-del"); if (b.dataset.confirm) { TEAMS = TEAMS.filter(x => x.id !== t.id); TOMB[t.id] = Date.now(); persist(); el.innerHTML = ""; curTeam = null; renderTeamList(); } else { b.dataset.confirm = 1; b.textContent = "Confirmer la suppression ?"; } };
@@ -1491,9 +1499,21 @@ function renderEditor() {
   $("#tm-paste").onclick = () => { const txt = pasteOf(t.mons.filter(m => m.sp).map(m => ({ name: SPN[spByKey[m.sp]] || m.sp, item: m.item, ability: m.ability, nature: m.nature, moves: m.moves, spv: m.spv })));
     $("#tm-paste-out").innerHTML = `<pre>${esc(txt)}</pre><button class="btn ghost sm" id="tm-copy">Copier</button>`; $("#tm-copy").onclick = e => { navigator.clipboard.writeText(txt); e.target.textContent = "Copié ✓"; }; };
   $("#tm-analyse").onclick = () => searchWith(t.mons.filter(m => m.sp).map(m => spByKey[m.sp]));
-  $$(".slot").forEach(s => bindSlot(s, t));
+  renderStrip(); renderActiveSlot();
   $$("#tm-tabs button").forEach(b => b.onclick = () => { TAB = b.dataset.t; renderTab(); });
   renderTab();
+}
+// barre de l'équipe (6 Pokémon) : un clic choisit le Pokémon édité à gauche et analysé à droite
+let ACT = 0;
+function renderStrip() {
+  const t = curTeam, el = $("#tm-strip"); if (!t || !el) return;
+  el.innerHTML = t.mons.map((m, j) => { const i = spByKey[m.sp], f = i != null ? fighter(m) : null;
+    return `<button class="tchip ${j === ACT ? "on" : ""}" data-aj="${j}">${i != null ? `<img src="${sprite(i)}" onerror="this.style.visibility='hidden'"><b>${esc(f && f.mega ? f.mega : SPN[i])}</b><span>${(f ? f.types : D.spt[i] || []).map(typeBadge).join("")}</span>` : `<span class="mute" style="font-size:22px">+</span><span class="mute">vide</span>`}</button>`; }).join("");
+  $$("#tm-strip [data-aj]").forEach(b => b.onclick = () => { ACT = +b.dataset.aj; renderStrip(); renderActiveSlot(); renderTab(); });
+}
+function renderActiveSlot() {
+  const t = curTeam, el = $("#tm-slot"); if (!t || !el) return; ACT = Math.min(ACT, t.mons.length - 1);
+  el.innerHTML = slotHtml(t.mons[ACT], ACT); bindSlot(el.firstElementChild, t);
 }
 function slotHtml(m, j) {
   const i = spByKey[m.sp], g = i != null ? ingBySp[i] : null, f = i != null ? fighter(m) : null, st = f ? f.stats : null, nt = NATURES[m.nature] || [];
@@ -1519,7 +1539,7 @@ function slotHtml(m, j) {
 function bindSlot(el, t) {
   const j = +el.dataset.j, M = () => t.mons[j];
   const rerender = () => setTimeout(() => { const cur = $(`.slot[data-j="${j}"]`); if (!cur || curTeam !== t) return;
-    const tmp = document.createElement("div"); tmp.innerHTML = slotHtml(t.mons[j], j); const nw = tmp.firstElementChild; cur.replaceWith(nw); bindSlot(nw, t); renderTab(); }, 0);
+    const tmp = document.createElement("div"); tmp.innerHTML = slotHtml(t.mons[j], j); const nw = tmp.firstElementChild; cur.replaceWith(nw); bindSlot(nw, t); renderStrip(); renderTab(); }, 0);
   const commit = () => saveTeam(t), q = s => el.querySelector(s);
   const setSpecies = v => { const i = findSp(v), m = M();
     if (i == null) { m.sp = String(v || "").trim(); commit(); return; }
@@ -1558,7 +1578,7 @@ function renderTab() {
 }
 
 // ---------- Vs méta : un Pokémon de mon équipe contre les Pokémon les plus joués (comme champteams.gg)
-let VM = { j: 0, mode: "off", n: 24, src: "data", sort: "usage" };
+let VM = { j: 0, mode: "def", n: 40, src: "data", sort: "usage" };
 function metaList(n) {
   if (VM.src === "data") { const U = filteredUsage(); const l = Object.keys(U.c).map(Number).sort((a, b) => U.c[b] - U.c[a]).slice(0, n).map(sp => ({ sp, note: `${(100 * U.c[sp] / U.n).toFixed(1)}%` }));
     if (l.length >= 6) return l; }
@@ -1577,13 +1597,13 @@ function vmMoves(att, def, cond) {
   return att.moves.map(mv => damage(att, def, mv, cond)).filter(Boolean).map(d => d.imm ? { d, pmax: -1 } : { d, pmax: d.pmax }).sort((a, b) => b.pmax - a.pmax);
 }
 function vmRows(list) {
-  return list.map(({ d }) => d.imm ? `<div class="vm-mv"><span class="nm">${esc(d.move)}</span><span class="mute" style="font-size:11px">immunisé</span><span class="pc mute">0%</span></div>`
-    : `<div class="vm-mv" title="${esc(d.move)} : ${d.min}–${d.max} PV sur ${d.hp}${d.ko1 ? ` · ${Math.round(d.ko1 * 100)}% de 1HKO` : ""}${d.intim ? " · Intimidation" : ""}"><span class="nm"><span class="dot" style="background:${TYPE_COLORS[d.type]}"></span>${esc(d.move)}${d.approx ? "≈" : ""}</span>
+  const imm = list.filter(x => x.d.imm).map(x => x.d.move);
+  return list.filter(x => !x.d.imm).map(({ d }) => `<div class="vm-mv" title="${esc(d.move)} : ${d.min}–${d.max} PV sur ${d.hp}${d.ko1 ? ` · ${Math.round(d.ko1 * 100)}% de 1HKO` : ""}${d.intim ? " · Intimidation" : ""}"><span class="nm"><span class="dot" style="background:${TYPE_COLORS[d.type]}"></span>${esc(d.move)}${d.approx ? "≈" : ""}</span>
       <span class="vm-bar"><i style="width:${Math.min(100, d.pmax)}%;background:${vmColor(d.pmax)};opacity:.45"></i><i style="width:${Math.min(100, d.pmin)}%;background:${vmColor(d.pmax)}"></i></span>
-      <span class="pc" style="color:${d.pmax >= 100 ? "#d23c31" : d.pmax >= 50 ? "#c77d00" : "var(--mute)"}">${d.pmin.toFixed(0)}–${d.pmax.toFixed(0)}%</span></div>`).join("");
+      <span class="pc" style="color:${d.pmax >= 100 ? "#d23c31" : d.pmax >= 50 ? "#c77d00" : "var(--mute)"}">${d.pmin.toFixed(0)}–${d.pmax.toFixed(0)}%</span></div>`).join("") + (imm.length ? `<div class="mute" style="font-size:11px">Immunisé : ${imm.map(esc).join(", ")}</div>` : "");
 }
 function renderVsMeta(el, mine) {
-  VM.j = Math.min(VM.j, mine.length - 1); const me = mine[VM.j], cond = { ...CALC };
+  const me = fighterSafe(curTeam.mons[ACT]) || mine[0], cond = { ...CALC };
   const opp = metaList(VM.n).filter(x => x.sp !== me.sp).map(x => ({ ...x, f: fighter(commonSet(x.sp)) })).filter(x => x.f);
   const cards = opp.map(o => {
     const list = VM.mode === "off" ? vmMoves(me, o.f, cond) : VM.mode === "def" ? vmMoves(o.f, me, cond) : [];
@@ -1602,10 +1622,9 @@ function renderVsMeta(el, mine) {
   const n1 = cards.filter(c => c.html.includes("vm-card ok")).length, nk1 = cards.filter(c => c.html.includes("vm-card k1")).length;
   const sum = VM.mode === "off" ? `Tu mets K.O. en un coup à coup sûr <b>${n1}</b> / ${cards.length}.` : VM.mode === "def" ? `<b>${nk1}</b> / ${cards.length} te mettent K.O. en un coup à coup sûr.` : `Tu joues avant <b>${n1}</b> / ${cards.length}${CALC.tr ? " (sous Distorsion)" : ""}.`;
   const sel = (id, lbl, k, opts) => `<label class="f">${lbl} <select id="${id}">${opts.map(([v, t]) => `<option value="${v}" ${String(CALC[k]) === String(v) ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-  el.innerHTML = `<div class="vm-pick">${mine.map((f, j) => `<button data-j="${j}" class="${j === VM.j ? "on" : ""}"><img src="${sprite(f.sp)}" onerror="this.style.visibility='hidden'">${esc(f.mega || f.name)}</button>`).join("")}</div>
-    <div class="row" style="margin-bottom:6px"><span class="seg" id="vm-mode"><button data-m="off" class="${VM.mode === "off" ? "on" : ""}">⚔ Offensif</button><button data-m="def" class="${VM.mode === "def" ? "on" : ""}">🛡 Défensif</button><button data-m="spd" class="${VM.mode === "spd" ? "on" : ""}">⏱ Vitesse</button></span>
+  el.innerHTML = `<div class="row" style="margin-bottom:6px"><b style="font:700 14px var(--px)">${esc(me.mega || me.name)} vs méta</b><span class="seg" id="vm-mode"><button data-m="off" class="${VM.mode === "off" ? "on" : ""}">⚔ Offensif</button><button data-m="def" class="${VM.mode === "def" ? "on" : ""}">🛡 Défensif</button><button data-m="spd" class="${VM.mode === "spd" ? "on" : ""}">⏱ Vitesse</button></span>
       <label class="f">Méta <select id="vm-src"><option value="data" ${VM.src === "data" ? "selected" : ""}>usage (filtres de la Recherche)</option><option value="ladder" ${VM.src === "ladder" ? "selected" : ""}>ladder in-game</option></select></label>
-      <label class="f">Top <select id="vm-n">${[12, 24, 36, 48].map(n => `<option ${n === VM.n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="f">Top <select id="vm-n">${[24, 40, 60, 80].map(n => `<option ${n === VM.n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="f">Tri <select id="vm-sort"><option value="usage" ${VM.sort === "usage" ? "selected" : ""}>usage</option><option value="dmg" ${VM.sort === "dmg" ? "selected" : ""}>${VM.mode === "spd" ? "vitesse" : "dégâts"}</option></select></label></div>
     <details style="margin-bottom:8px"><summary class="mute">Conditions (météo, terrain, Intimidation, Coup d'Main…)</summary><div class="row" style="margin-top:6px">
       ${sel("vm-w", "Météo", "weather", [["auto", "Auto (talents)"], ["", "aucune"], ["sun", "Soleil"], ["rain", "Pluie"], ["sand", "Sable"], ["snow", "Neige"]])}
@@ -1614,7 +1633,6 @@ function renderVsMeta(el, mine) {
       ${[["spread", "Zone ×0.75"], ["helping", "Coup d'Main"], ["crit", "Critique"], ["screens", "Écran"], ["tw", "Vent Arrière (moi)"], ["tr", "Distorsion"]].map(([k, t]) => `<label class="f"><input type="checkbox" data-vmc="${k}" ${CALC[k] ? "checked" : ""}> ${t}</label>`).join("")}</div></details>
     <p class="hint" style="margin:0 0 8px">${sum} Set adverse : le plus joué (ladder in-game, sinon tournois). Barre foncée = dégât minimum, claire = maximum ; % des PV. ${VM.mode === "off" ? "Vert = 1HKO garanti, orange = 1HKO possible." : VM.mode === "def" ? "Rouge = il te 1HKO à coup sûr, orange = plus de 50%." : ""}</p>
     <div class="vm-grid">${cards.map(c => c.html).join("")}</div>`;
-  $$(".vm-pick button").forEach(b => b.onclick = () => { VM.j = +b.dataset.j; renderTab(); });
   $$("#vm-mode button").forEach(b => b.onclick = () => { VM.mode = b.dataset.m; renderTab(); });
   $("#vm-src").onchange = e => { VM.src = e.target.value; renderTab(); }; $("#vm-n").onchange = e => { VM.n = +e.target.value; renderTab(); }; $("#vm-sort").onchange = e => { VM.sort = e.target.value; renderTab(); };
   [["#vm-w", "weather"], ["#vm-t", "terrain"], ["#vm-i", "intim"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.value; renderTab(); });
