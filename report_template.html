@@ -1765,55 +1765,81 @@ function koPlan(cand, threats, cond, itemsTry) {
   }
   return plans.sort((a, b) => b.cov.length - a.cov.length || a.tot - b.tot);
 }
+// un seul Pokémon peut méga-évoluer par combat : si le principal est Méga, le partenaire est testé avec son meilleur objet hors pierre
+function noMegaSet(sp) { const st = commonSet(sp); if (!isMegaStone(st.item)) return st; const f = FULL[sp], g = ingBySp[sp];
+  const alt = (f ? sorted(f.it).map(x => D.it[x]) : []).concat(g ? g.it.map(x => x[0]) : []).find(x => x && !isMegaStone(x)); return { ...st, item: alt || "", wasMega: st.item }; }
+const partnerSet = (sp, mains) => mains.some(m => m.mega) ? noMegaSet(sp) : commonSet(sp);
+// une ligne par version : sans Méga (objet hors pierre) et, si le Pokémon a une Méga, sa version Méga
+function candVariants(sp) { const cs = commonSet(sp), out = [];
+  const nm = isMegaStone(cs.item) ? noMegaSet(sp) : cs; out.push({ key: sp + "|0", set: nm, mega: false });
+  if (isMegaStone(cs.item)) out.push({ key: sp + "|1", set: cs, mega: true }); return out; }
+function evalCand(sp, v, threats, cond, pair, mains) {
+  const f = fighter(v.set); if (!f) return null;
+  const cells = threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
+    return { take: tk ? tk.pmax : 0, takeMin: tk ? tk.pmin : 0, deal: dl ? dl.pmax : 0, dealMin: dl ? dl.pmin : 0, faster: speedOf(f) > speedOf(t.f) }; });
+  const def = cells.reduce((a, c) => a + (c.take < 100 ? 1 - c.take / 200 : c.takeMin < 100 ? .25 : 0), 0) / Math.max(1, cells.length);
+  const off = cells.reduce((a, c) => a + Math.min(100, c.deal) / 100, 0) / Math.max(1, cells.length);
+  const pr = (pair && pair.get(sp)) || [0, 0, 0], adj = (pr[1] + 5) / (pr[1] + pr[2] + 10);
+  const nS = cells.filter(c => c.take < 100).length, nK = cells.filter(c => c.dealMin >= 100).length;
+  return { sp, key: v.key, mega: v.mega, clash: v.mega && mains.some(m => m.mega), f, cells, def, off, pr, adj, nS, nK,
+    score: .45 * def + .35 * off + .2 * Math.max(0, Math.min(1, (adj - .4) / .2)) };
+}
+const PT_RANK = {
+  bal: [(a, b) => b.score - a.score, "équilibré (45 % encaisser, 35 % frapper, 20 % win rate avec ton principal)"],
+  def: [(a, b) => b.nS - a.nS || b.def - a.def, "celui qui encaisse le plus de menaces (puis le moins de dégâts)"],
+  off: [(a, b) => b.nK - a.nK || b.off - a.off, "celui qui 1HKO le plus de menaces (puis le plus de dégâts)"],
+  wr: [(a, b) => (b.pr[0] >= 20) - (a.pr[0] >= 20) || b.adj - a.adj, "meilleur win rate réel avec ton principal (au moins 20 parties)"],
+};
 function partnerCands(mains, mine, threats, cond) {
-  const mySp = new Set(mine.map(f => f.sp)), pool = [...new Set([...metaList(60).map(x => x.sp), ...ING.slice(0, 60).map(m => m.s)])].filter(sp => !mySp.has(sp));
+  const mySp = new Set(mine.map(f => f.sp)), pool = [...new Set([...metaList(80).map(x => x.sp), ...ING.slice(0, 80).map(m => m.s)])].filter(sp => !mySp.has(sp));
   const base = baseFilter(), mainSp = mains.map(m => m.sp);
   const pair = new Map(); for (let i = 0; i < NT; i++) { if (!base(T[i]) || !mainSp.every(x => TSP[i].includes(x))) continue;
     for (const x of TSP[i]) { if (mainSp.includes(x)) continue; const r = pair.get(x) || pair.set(x, [0, 0, 0]).get(x); r[0]++; r[1] += TW[i]; r[2] += TL[i]; } }
-  return pool.map(sp => { const f = fighter(commonSet(sp)); if (!f) return null;
-    const cells = threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
-      return { take: tk ? tk.pmax : 0, takeMin: tk ? tk.pmin : 0, deal: dl ? dl.pmax : 0, dealMin: dl ? dl.pmin : 0, faster: speedOf(f) > speedOf(t.f) }; });
-    const def = cells.reduce((a, c) => a + (c.take < 100 ? 1 - c.take / 200 : c.takeMin < 100 ? .25 : 0), 0) / Math.max(1, cells.length);
-    const off = cells.reduce((a, c) => a + Math.min(100, c.deal) / 100, 0) / Math.max(1, cells.length);
-    const pr = pair.get(sp) || [0, 0, 0], adj = (pr[1] + 5) / (pr[1] + pr[2] + 10);
-    return { sp, f, cells, def, off, pr, score: .45 * def + .35 * off + .2 * Math.max(0, Math.min(1, (adj - .4) / .2)) }; })
-    .filter(Boolean).sort((a, b) => b.score - a.score);
+  PT.pair = pair;
+  return pool.flatMap(sp => candVariants(sp).map(v => evalCand(sp, v, threats, cond, pair, mains))).filter(Boolean).sort(PT_RANK[PT.rank || "bal"][0]);
 }
 const ptIcon = c => `<span class="pt-ic ${c.take < 100 ? "g" : c.takeMin < 100 ? "o" : "r"}" title="il te fait ${c.takeMin.toFixed(0)}–${c.take.toFixed(0)}%">🛡</span><span class="pt-ic ${c.dealMin >= 100 ? "g" : c.deal >= 50 ? "o" : "r"}" title="tu lui fais ${c.dealMin.toFixed(0)}–${c.deal.toFixed(0)}%">⚔</span>`;
 function renderPartner(el, mine) {
-  if (PT.team !== curTeam.id) PT = { ...PT, team: curTeam.id, mains: [0], extra: [], removed: [], cand: null, slot: null };
+  if (PT.team !== curTeam.id) PT = { ...PT, team: curTeam.id, mains: [0], extra: [], removed: [], cand: null, test: null, slot: null };
   PT.mains = PT.mains.filter(j => j < mine.length); if (!PT.mains.length) PT.mains = [0];
   const mains = PT.mains.map(j => mine[j]), cond = { ...CALC, crit: false };
   const auto = partnerThreats(mains, mine).filter(t => !PT.removed.includes(t.sp)).slice(0, PT.n);
   const thrSp = [...auto.map(t => t.sp), ...PT.extra.filter(sp => !auto.some(t => t.sp === sp))];
   const threats = thrSp.map(sp => ({ sp, f: fighter(commonSet(sp)), why: (auto.find(t => t.sp === sp) || { why: ["ajouté à la main"] }).why })).filter(t => t.f);
   const cands = threats.length ? partnerCands(mains, mine, threats, cond) : [];
-  if (PT.cand != null && !cands.some(c => c.sp === PT.cand)) { const f = fighter(commonSet(PT.cand)); if (f) cands.unshift({ sp: PT.cand, f, cells: threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
-    return { take: tk ? tk.pmax : 0, takeMin: tk ? tk.pmin : 0, deal: dl ? dl.pmax : 0, dealMin: dl ? dl.pmin : 0, faster: speedOf(f) > speedOf(t.f) }; }), pr: [0, 0, 0], score: null, manual: true }); }
-  const cur = PT.cand != null ? cands.find(c => c.sp === PT.cand) : null;
-  el.innerHTML = `<p class="hint" style="margin-top:0">1. Choisis ton ou tes Pokémon principaux. 2. L'outil trouve leurs pires menaces (données + calc). 3. Il classe les partenaires qui encaissent et frappent ces menaces, et calcule le spread nécessaire.</p>
+  if (PT.test != null) candVariants(PT.test).reverse().forEach(v => { if (!cands.some(c => c.key === v.key)) { const c = evalCand(PT.test, v, threats, cond, PT.pair, mains); if (c) { c.manual = true; cands.unshift(c); } } });
+  const shown = cands.slice(0, PT.lim || 25); cands.filter(c => c.manual && !shown.includes(c)).forEach(c => shown.unshift(c));
+  const cur = PT.cand != null ? cands.find(c => c.key === PT.cand) : null;
+  el.innerHTML = `<p class="hint" style="margin-top:0">${mains.some(m => m.mega) ? `<b>${esc(mains.find(m => m.mega).mega)}</b> prend déjà la Méga (une seule par combat) : les versions Méga des partenaires sont marquées ⚠. ` : ""}1. Choisis ton ou tes Pokémon principaux. 2. L'outil trouve leurs pires menaces (données + calc). 3. Il classe les partenaires qui encaissent et frappent ces menaces, et calcule le spread nécessaire.</p>
     <div class="vm-pick">${mine.map((f, j) => `<button data-mj="${j}" class="${PT.mains.includes(j) ? "on" : ""}"><img src="${sprite(f.sp)}" onerror="this.style.visibility='hidden'">${esc(f.mega || f.name)}${PT.mains.includes(j) ? " ★" : ""}</button>`).join("")}</div>
     <h3>Menaces de ${mains.map(m => esc(m.mega || m.name)).join(" + ")}</h3>
     <div>${threats.map(t => `<span class="pt-thr" title="${esc(t.why.join(" · "))}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${t.sp}">${esc(t.f.mega || SPN[t.sp])}</span><span class="mute" style="font-size:11px">${esc(t.why[0] || "")}</span><button data-rm="${t.sp}" title="retirer">×</button></span>`).join("") || `<span class="mute">Aucune menace nette trouvée avec ces filtres.</span>`}
       <input id="pt-add" placeholder="+ menace…" style="width:140px;margin-left:4px"></div>
     ${threats.length ? `<h3 style="margin-top:14px">Meilleurs partenaires contre ces menaces</h3>
-    <div class="row" style="margin-bottom:6px"><input id="pt-test" placeholder="Tester un Pokémon (ex. Scrafty)…" style="min-width:240px"><span class="mute" style="font-size:12px">🛡 vert = il encaisse (pas de 1HKO), ⚔ vert = il 1HKO. Survole pour les %.</span></div>
-    <div style="overflow:auto"><table><thead><tr><th>Pokémon</th>${threats.map(t => `<th style="text-align:center;font-size:10px">${spr(t.sp)}<div>${esc(SPN[t.sp])}</div></th>`).join("")}<th class="num" title="win rate des équipes qui jouent ${esc(mains.map(m => m.name).join(" + "))} avec ce Pokémon">WR avec ${esc(mains[0].name)}</th><th class="num">Score</th></tr></thead>
-    <tbody>${cands.slice(0, 12).map(c => `<tr class="click ${c.sp === PT.cand ? "sel" : ""}" data-cand="${c.sp}"><td>${mon(c.sp)}${c.manual ? `<span class="tag">testé</span>` : ""}</td>${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}
+    <div class="row" style="margin-bottom:6px"><input id="pt-test" placeholder="Tester un Pokémon (ex. Scrafty)…" style="min-width:240px">
+      <label class="f">Classer par <select id="pt-rank">${[["bal", "équilibré"], ["def", "🛡 encaisse le plus"], ["off", "⚔ 1HKO le plus"], ["wr", "win rate avec " + esc(mains[0].name)]].map(([v, t]) => `<option value="${v}" ${v === (PT.rank || "bal") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Afficher <select id="pt-lim">${[12, 25, 50, 100].map(n => `<option ${n === (PT.lim || 25) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="f"><input type="checkbox" id="pt-mega" ${PT.noMega ? "checked" : ""}> masquer les versions Méga</label></div>
+    <p class="hint" style="margin:0 0 6px">Tri : ${PT_RANK[PT.rank || "bal"][1]}. 🛡 vert = il encaisse (pas de 1HKO), ⚔ vert = il 1HKO. Survole pour les %. Chaque Pokémon qui a une Méga apparaît deux fois : avec sa pierre (<span class="tag mega">Méga</span>) et avec son meilleur autre objet.</p>
+    <div style="overflow:auto"><table><thead><tr><th>Pokémon</th>${threats.map(t => `<th style="text-align:center;font-size:10px">${spr(t.sp)}<div>${esc(SPN[t.sp])}</div></th>`).join("")}<th class="num">🛡</th><th class="num">⚔</th><th class="num" title="win rate des équipes qui jouent ${esc(mains.map(m => m.name).join(" + "))} avec ce Pokémon">WR avec ${esc(mains[0].name)}</th><th class="num">Score</th></tr></thead>
+    <tbody>${shown.filter(c => !(PT.noMega && c.mega)).map(c => `<tr class="click ${c.key === PT.cand ? "sel" : ""}" data-cand="${c.key}"><td>${mon(c.sp)}${c.mega ? `<span class="tag mega" title="${esc(c.f.item)}">Méga</span>${c.clash ? `<span class="tag" title="${esc(mains.find(m => m.mega).mega)} prend déjà la Méga : une seule par combat">⚠ 2 Mégas</span>` : ""}` : ""}${c.manual ? `<span class="tag">testé</span>` : ""}</td>${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}<td class="num"><b>${c.nS}</b>/${c.cells.length}</td><td class="num"><b>${c.nK}</b>/${c.cells.length}</td>
       <td class="num">${c.pr[0] ? fmtWr(pct(c.pr[1], c.pr[1] + c.pr[2])) + ` <span class="mute" style="font-size:11px">(${c.pr[0]})</span>` : `<span class="mute">–</span>`}</td><td class="num">${c.score == null ? "–" : Math.round(c.score * 100)}</td></tr>`).join("")}</tbody></table></div>
     <div id="pt-detail">${cur ? partnerDetail(cur, threats, mine, cond) : `<p class="hint">Clique sur un Pokémon pour voir le détail : ce qu'il encaisse, ce qu'il frappe, et le spread / l'objet nécessaires.</p>`}</div>` : ""}`;
-  $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; renderTab(); });
+  $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; PT.test = null; renderTab(); });
   $$("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); const sp = +b.dataset.rm; PT.removed.push(sp); PT.extra = PT.extra.filter(x => x !== sp); renderTab(); });
-  $$("[data-cand]").forEach(r => r.onclick = e => { if (e.target.closest("[data-fiche]")) return; PT.cand = +r.dataset.cand; PT.item = ""; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  $("#pt-rank") && ($("#pt-rank").onchange = e => { PT.rank = e.target.value; renderTab(); });
+  $("#pt-lim") && ($("#pt-lim").onchange = e => { PT.lim = +e.target.value; renderTab(); });
+  $("#pt-mega") && ($("#pt-mega").onchange = e => { PT.noMega = e.target.checked; renderTab(); });
+  $$("[data-cand]").forEach(r => r.onclick = e => { if (e.target.closest("[data-fiche]")) return; PT.cand = r.dataset.cand; PT.item = ""; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
   const ad = $("#pt-add"); if (ad) attachSpeciesPicker(ad, v => { const sp = findSp(v); if (sp != null) { PT.extra.push(sp); PT.removed = PT.removed.filter(x => x !== sp); } renderTab(); });
-  const ts = $("#pt-test"); if (ts) attachSpeciesPicker(ts, v => { const sp = findSp(v); if (sp != null) { PT.cand = sp; PT.item = ""; } renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
+  const ts = $("#pt-test"); if (ts) attachSpeciesPicker(ts, v => { const sp = findSp(v); if (sp != null) { PT.test = sp; PT.cand = sp + "|0"; PT.item = ""; } renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
   $$("#pt-goal button").forEach(b => b.onclick = () => { PT.goal = b.dataset.g; renderTab(); setTimeout(() => $("#pt-goal")?.scrollIntoView({ block: "center" }), 0); });
   const pi = $("#pt-item"); if (pi) pi.onchange = e => { PT.item = e.target.value; renderTab(); setTimeout(() => $("#pt-item")?.scrollIntoView({ block: "center" }), 0); };
   $$("[data-copyplan]").forEach(b => b.onclick = () => { const pl = PT.plans[+b.dataset.copyplan], c = cur;
     copyBtn(b, setPaste(c.sp, { item: pl.item, ability: c.f.set.ability, nature: pl.nat, moves: c.f.set.moves, spv: pl.spv })); });
   $$("[data-useplan]").forEach(b => b.onclick = () => { const [k, slot] = [+b.dataset.useplan, +$("#pt-slot").value]; const pl = PT.plans[k], c = cur;
     curTeam.mons[slot] = { sp: SPK[c.sp], item: pl.item || "", ability: c.f.set.ability || "", nature: pl.nat || "", moves: [0, 1, 2, 3].map(i => c.f.set.moves[i] || ""), spv: pl.spv.slice() };
-    saveTeam(curTeam); PT.cand = null; renderEditor(); });
+    saveTeam(curTeam); PT.cand = null; PT.test = null; renderEditor(); });
 }
 function partnerDetail(c, threats, mine, cond) {
   const f = c.f, ai = atkIdxOf(f), goal = PT.goal || "def";
