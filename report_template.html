@@ -1790,14 +1790,24 @@ const PT_RANK = {
   off: [(a, b) => b.nK - a.nK || b.off - a.off, "celui qui 1HKO le plus de menaces (puis le plus de dégâts)"],
   wr: [(a, b) => (b.pr[0] >= 20) - (a.pr[0] >= 20) || b.adj - a.adj, "meilleur win rate réel avec ton principal (au moins 20 parties)"],
 };
+// tri par en-tête de colonne : PT.sort = { k, dir } ; k = name | nS | nK | wr | score | t<i>d (encaisse la menace i) | t<i>o (frappe la menace i)
+function ptSorter() {
+  const st = PT.sort; if (!st) return PT_RANK[PT.rank || "bal"][0];
+  const d = st.dir, k = st.k, m = k.match(/^t(\d+)([do])$/);
+  const val = m ? (c => m[2] === "d" ? -(c.cells[+m[1]] || {}).take : (c.cells[+m[1]] || {}).dealMin)
+    : k === "name" ? null : k === "wr" ? (c => c.pr[0] >= 20 ? c.adj : -1) : (c => c[k]);
+  if (!val) return (a, b) => d * SPN[a.sp].localeCompare(SPN[b.sp]);
+  return (a, b) => d * ((val(a) ?? -1e9) - (val(b) ?? -1e9)) || b.score - a.score;
+}
 function partnerCands(mains, mine, threats, cond) {
   const mySp = new Set(mine.map(f => f.sp)), pool = [...new Set([...metaList(80).map(x => x.sp), ...ING.slice(0, 80).map(m => m.s)])].filter(sp => !mySp.has(sp));
   const base = baseFilter(), mainSp = mains.map(m => m.sp);
   const pair = new Map(); for (let i = 0; i < NT; i++) { if (!base(T[i]) || !mainSp.every(x => TSP[i].includes(x))) continue;
     for (const x of TSP[i]) { if (mainSp.includes(x)) continue; const r = pair.get(x) || pair.set(x, [0, 0, 0]).get(x); r[0]++; r[1] += TW[i]; r[2] += TL[i]; } }
   PT.pair = pair;
-  return pool.flatMap(sp => candVariants(sp).map(v => evalCand(sp, v, threats, cond, pair, mains))).filter(Boolean).sort(PT_RANK[PT.rank || "bal"][0]);
+  return pool.flatMap(sp => candVariants(sp).map(v => evalCand(sp, v, threats, cond, pair, mains))).filter(Boolean).sort(ptSorter());
 }
+const ptTh = (k, label, tip = "") => { const on = PT.sort && PT.sort.k === k; return `<th class="${k === "name" ? "" : "num"}" style="cursor:pointer" data-sk="${k}" title="${tip ? tip + " · " : ""}clic pour trier">${label}${on ? (PT.sort.dir < 0 ? " ↓" : " ↑") : ""}</th>`; };
 const ptIcon = c => `<span class="pt-ic ${c.take < 100 ? "g" : c.takeMin < 100 ? "o" : "r"}" title="il te fait ${c.takeMin.toFixed(0)}–${c.take.toFixed(0)}%">🛡</span><span class="pt-ic ${c.dealMin >= 100 ? "g" : c.deal >= 50 ? "o" : "r"}" title="tu lui fais ${c.dealMin.toFixed(0)}–${c.deal.toFixed(0)}%">⚔</span>`;
 function renderPartner(el, mine) {
   if (PT.team !== curTeam.id) PT = { ...PT, team: curTeam.id, mains: [0], extra: [], removed: [], cand: null, test: null, slot: null };
@@ -1820,14 +1830,19 @@ function renderPartner(el, mine) {
       <label class="f">Classer par <select id="pt-rank">${[["bal", "équilibré"], ["def", "🛡 encaisse le plus"], ["off", "⚔ 1HKO le plus"], ["wr", "win rate avec " + esc(mains[0].name)]].map(([v, t]) => `<option value="${v}" ${v === (PT.rank || "bal") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="f">Afficher <select id="pt-lim">${[12, 25, 50, 100].map(n => `<option ${n === (PT.lim || 25) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="f"><input type="checkbox" id="pt-mega" ${PT.noMega ? "checked" : ""}> masquer les versions Méga</label></div>
-    <p class="hint" style="margin:0 0 6px">Tri : ${PT_RANK[PT.rank || "bal"][1]}. 🛡 vert = il encaisse (pas de 1HKO), ⚔ vert = il 1HKO. Survole pour les %. Chaque Pokémon qui a une Méga apparaît deux fois : avec sa pierre (<span class="tag mega">Méga</span>) et avec son meilleur autre objet.</p>
-    <div style="overflow:auto"><table><thead><tr><th>Pokémon</th>${threats.map(t => `<th style="text-align:center;font-size:10px">${spr(t.sp)}<div>${esc(SPN[t.sp])}</div></th>`).join("")}<th class="num">🛡</th><th class="num">⚔</th><th class="num" title="win rate des équipes qui jouent ${esc(mains.map(m => m.name).join(" + "))} avec ce Pokémon">WR avec ${esc(mains[0].name)}</th><th class="num">Score</th></tr></thead>
+    <p class="hint" style="margin:0 0 6px">Tri : ${PT.sort ? "par colonne (clique sur un en-tête ; sur une menace : 1er clic = encaisse le mieux, 2e = la frappe le plus fort, 3e = annuler)" : PT_RANK[PT.rank || "bal"][1] + " — ou clique sur un en-tête de colonne"}. 🛡 vert = il encaisse (pas de 1HKO), ⚔ vert = il 1HKO. Survole pour les %. Chaque Pokémon qui a une Méga apparaît deux fois : avec sa pierre (<span class="tag mega">Méga</span>) et avec son meilleur autre objet.</p>
+    <div style="overflow:auto"><table class="pt-tbl"><thead><tr>${ptTh("name", "Pokémon")}${threats.map((t, i) => { const k = PT.sort && PT.sort.k.startsWith("t" + i) && /^t\d+[do]$/.test(PT.sort.k) && PT.sort.k.slice(1, -1) === String(i) ? PT.sort.k.slice(-1) : null;
+      return `<th style="text-align:center;font-size:10px;cursor:pointer" data-sk="t${i}" title="Clic : trier par ce qui encaisse le mieux ${esc(SPN[t.sp])} (🛡), re-clic : par ce qui le frappe le plus fort (⚔)">${spr(t.sp)}<div>${esc(SPN[t.sp])}${k === "d" ? " 🛡↓" : k === "o" ? " ⚔↓" : ""}</div></th>`; }).join("")}${ptTh("nS", "🛡", "nombre de menaces encaissées")}${ptTh("nK", "⚔", "nombre de menaces mises K.O. en un coup")}${ptTh("wr", "WR avec " + esc(mains[0].name), "win rate des équipes qui jouent " + esc(mains.map(m => m.name).join(" + ")) + " avec ce Pokémon (au moins 20 parties)")}${ptTh("score", "Score")}</tr></thead>
     <tbody>${shown.filter(c => !(PT.noMega && c.mega)).map(c => `<tr class="click ${c.key === PT.cand ? "sel" : ""}" data-cand="${c.key}"><td>${mon(c.sp)}${c.mega ? `<span class="tag mega" title="${esc(c.f.item)}">Méga</span>${c.clash ? `<span class="tag" title="${esc(mains.find(m => m.mega).mega)} prend déjà la Méga : une seule par combat">⚠ 2 Mégas</span>` : ""}` : ""}${c.manual ? `<span class="tag">testé</span>` : ""}</td>${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}<td class="num"><b>${c.nS}</b>/${c.cells.length}</td><td class="num"><b>${c.nK}</b>/${c.cells.length}</td>
       <td class="num">${c.pr[0] ? fmtWr(pct(c.pr[1], c.pr[1] + c.pr[2])) + ` <span class="mute" style="font-size:11px">(${c.pr[0]})</span>` : `<span class="mute">–</span>`}</td><td class="num">${c.score == null ? "–" : Math.round(c.score * 100)}</td></tr>`).join("")}</tbody></table></div>
     <div id="pt-detail">${cur ? partnerDetail(cur, threats, mine, cond) : `<p class="hint">Clique sur un Pokémon pour voir le détail : ce qu'il encaisse, ce qu'il frappe, et le spread / l'objet nécessaires.</p>`}</div>` : ""}`;
   $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; PT.test = null; renderTab(); });
   $$("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); const sp = +b.dataset.rm; PT.removed.push(sp); PT.extra = PT.extra.filter(x => x !== sp); renderTab(); });
-  $("#pt-rank") && ($("#pt-rank").onchange = e => { PT.rank = e.target.value; renderTab(); });
+  $("#pt-rank") && ($("#pt-rank").onchange = e => { PT.rank = e.target.value; PT.sort = null; renderTab(); });
+  $$(".pt-tbl [data-sk]").forEach(th => th.onclick = () => { let k = th.dataset.sk, cur = PT.sort;
+    if (/^t\d+$/.test(k)) { k = !cur || cur.k.slice(0, -1) !== k ? k + "d" : cur.k.endsWith("d") ? k + "o" : null; PT.sort = k ? { k, dir: -1 } : null; }
+    else PT.sort = cur && cur.k === k ? { k, dir: -cur.dir } : { k, dir: k === "name" ? 1 : -1 };
+    renderTab(); });
   $("#pt-lim") && ($("#pt-lim").onchange = e => { PT.lim = +e.target.value; renderTab(); });
   $("#pt-mega") && ($("#pt-mega").onchange = e => { PT.noMega = e.target.checked; renderTab(); });
   $$("[data-cand]").forEach(r => r.onclick = e => { if (e.target.closest("[data-fiche]")) return; PT.cand = r.dataset.cand; PT.item = ""; renderTab(); setTimeout(() => $("#pt-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0); });
