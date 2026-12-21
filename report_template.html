@@ -137,6 +137,8 @@
   .slot .two { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
   .slot .mvin { font:700 12px Inter, sans-serif; text-transform:uppercase; letter-spacing:.02em; text-align:center; cursor:pointer; }
   #move-card { scroll-margin-top:90px; }
+  .card > h2 { position:relative; } .fold { margin-left:auto; border:1.5px solid var(--line); background:#fff; border-radius:7px; width:26px; height:24px; cursor:pointer; font-size:13px; color:var(--mute); padding:0; flex:none; }
+  .card > h2:has(.fold) { display:flex; align-items:center; gap:8px; } .card.folded > :not(h2) { display:none !important; } .card.folded > h2 { margin-bottom:0; border-bottom:0; }
   .addbtn { width:26px; height:26px; border-radius:50%; border:1.5px solid var(--acc, #2f6fd6); background:#fff; color:var(--acc, #2f6fd6); font:700 16px/1 Inter, sans-serif; cursor:pointer; padding:0; }
   .addbtn:hover { background:var(--acc, #2f6fd6); color:#fff; }
   .spgrid { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; text-align:center; font-size:11px; color:var(--mute); }
@@ -328,13 +330,14 @@
         <div class="stats" id="summary"></div>
       </div>
       <div class="card c-purple" id="move-card" style="display:none"></div>
-      <div class="card c-teal"><h2 id="mates-title"></h2><p class="hint" id="mates-hint"></p><div id="mates"></div></div>
+      <div class="card c-teal" id="mates-card"><h2><span id="mates-title">Pokémon les plus utilisés</span></h2><p class="hint" id="mates-hint"></p><div id="mates"></div></div>
       <div class="card c-orange" id="sets-card"><h2>Sets dans ces équipes</h2><p class="hint">Sets complets (tournois + open team sheets Showdown).</p><div id="sets"></div></div>
       <div class="card c-yellow"><h2>Équipes correspondantes</h2>
         <div class="row" style="margin-bottom:6px"><label class="f">Trier par <select id="tm-sort">
           <option value="n">Plus jouées</option><option value="wr">Win rate (ajusté)</option><option value="wrr">Win rate brut</option>
           <option value="w">Victoires</option><option value="place">Meilleur classement (tournois)</option><option value="elo">Meilleur Elo (Showdown)</option>
           <option value="recent">Plus récentes</option></select></label>
+          <button class="btn ghost sm" id="tm-open-all">Tout développer</button><button class="btn ghost sm" id="tm-close-all">Tout réduire</button>
           <label class="f">Matchs min. <select id="tm-min"><option>0</option><option>1</option><option selected>3</option><option>5</option><option>10</option><option>20</option></select></label></div>
         <p class="hint" id="teams-hint"></p><div id="teams"></div></div>
     </div>
@@ -812,9 +815,10 @@ function pasteOf(sets) {
     s.spv && s.spv.some(v => v) && `EVs: ${s.spv.map((v, k) => v ? `${v} ${SP_LBL[k]}` : "").filter(Boolean).join(" / ")}`,
     s.nature && `${s.nature} Nature`, ...(s.moves || []).filter(Boolean).map(x => `- ${x}`)].filter(Boolean).join("\n")).join("\n\n");
 }
+const frDay = d => new Date(d * 864e5).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 function teamLink(t) {
-  if (t[0] === 0) { const e = D.ev[t[1]]; return `#${t[3] || "?"} / ${e[2]} · <a href="${esc(e[6])}" target="_blank">${esc(e[0])}</a> (${e[1]})${e[5] ? `<span class="tag">officiel</span>` : ""}`; }
-  return `Showdown ${t[3]} · <a href="https://replay.pokemonshowdown.com/${esc(D.rid[t[1]])}" target="_blank">replay</a>`;
+  if (t[0] === 0) { const e = D.ev[t[1]]; return `#${t[3] || "?"} / ${e[2]} · <a href="${esc(e[6])}" target="_blank">${esc(e[0])}</a> (${frDay(t[2])})${e[5] ? `<span class="tag">officiel</span>` : ""}`; }
+  return `Showdown ${t[3] ? "Elo " + t[3] : "(non classé)"} · <a href="https://replay.pokemonshowdown.com/${esc(D.rid[t[1]])}" target="_blank">replay</a> (${frDay(t[2])})`;
 }
 function groupTeams(idx) {
   const groups = new Map();
@@ -825,17 +829,22 @@ function groupTeams(idx) {
     if (T[i][0] === 0) { if (T[i][3] > 0) { const pl = T[i][3] / Math.max(1, D.ev[T[i][1]][2] || 1); if (g.place == null || pl < g.place) { g.place = pl; g.placeTxt = `#${T[i][3]} / ${D.ev[T[i][1]][2]}`; } } }
     else g.elo = Math.max(g.elo, T[i][3] || 0);
     const t = T[i], full = t[5].every(m => m[5]);
-    const score = (full ? 1e6 : 0) + (t[0] === 0 ? (D.ev[t[1]][2] || 0) * 10 - (t[3] || 999) : t[3]);
+    // meilleur exemple : sets complets d'abord, puis le meilleur classement relatif (place / joueurs), un peu favorisé par la taille du tournoi
+    const np = t[0] === 0 ? (D.ev[t[1]][2] || 1) : 0;
+    const score = (full ? 1e6 : 0) + (t[0] === 0 ? (t[3] > 0 ? 1e4 * (1 - t[3] / np) + 50 * Math.log2(np) : 0) : (t[3] || 0) / 10);
     if (score > g.score) { g.score = score; g.best = i; }
+    // exemple le plus récent (à date égale : tournoi, puis set complet)
+    const rk = t[2] * 10 + (t[0] === 0 ? 2 : 0) + (full ? 1 : 0); if (g.last == null || rk > g.lastRk) { g.last = i; g.lastRk = rk; }
+    if (t[2] >= MAXDAY - 7) g.n7 = (g.n7 || 0) + 1;
   }
   return [...groups.values()].sort((a, b) => b.n - a.n || (pct(b.w, b.w + b.l) || 0) - (pct(a.w, a.w + a.l) || 0));
 }
-function teamBlock(g) { const t = T[g.best], full = t[5].every(m => m[5]);
+function teamBlock(g, recent) { const ex = recent ? g.last : g.best, t = T[ex], full = t[5].every(m => m[5]);
   return `<div class="team"><div class="row" style="justify-content:space-between"><div>${g.mons.map(mon).join("")}</div>
-    <span class="mute">x${g.n} · ${g.w}-${g.l} · <b>${fmtWr(pct(g.w, g.w + g.l))}</b>${g.placeTxt ? ` · meilleur ${g.placeTxt}` : ""}${g.elo ? ` · Elo max ${g.elo}` : ""} · ${new Date(g.day * 864e5).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</span></div>
+    <span class="mute">x${g.n} · ${g.w}-${g.l} · <b>${fmtWr(pct(g.w, g.w + g.l))}</b>${g.placeTxt ? ` · meilleur ${g.placeTxt}` : ""}${g.elo ? ` · Elo max ${g.elo}` : ""} · dernière partie le ${frDay(g.day)}</span></div>
     <div class="hint" style="margin:2px 0 0">${teamLink(t)}${full ? "" : `<span class="tag">set partiel</span>`}</div>
     <details><summary class="mute">Voir les sets</summary>${setCards(teamToSets(t))}<pre>${esc(pasteOf(teamToSets(t)))}</pre>
-    <div class="row"><button class="btn ghost sm" data-copy>Copier le paste</button><button class="btn ghost sm" data-saveteam="${g.best}">Enregistrer dans mes équipes</button></div></details></div>`; }
+    <div class="row"><button class="btn ghost sm" data-copy>Copier le paste</button><button class="btn ghost sm" data-saveteam="${ex}">Enregistrer dans mes équipes</button></div></details></div>`; }
 let TMS = { M: [], lim: 40 };
 const TM_SORT = {
   n: [(a, b) => b.n - a.n || wrAdj(b) - wrAdj(a), "les plus jouées"],
@@ -844,7 +853,7 @@ const TM_SORT = {
   w: [(a, b) => b.w - a.w || wrAdj(b) - wrAdj(a), "plus de victoires"],
   place: [(a, b) => (a.place ?? 9) - (b.place ?? 9) || b.n - a.n, "meilleur classement relatif en tournoi (place / nombre de joueurs)"],
   elo: [(a, b) => b.elo - a.elo || b.n - a.n, "meilleur Elo Showdown"],
-  recent: [(a, b) => b.day - a.day || b.n - a.n, "jouées le plus récemment"],
+  recent: [(a, b) => b.day - a.day || (b.n7 || 0) - (a.n7 || 0) || b.n - a.n, "jouées le plus récemment (à date égale : les plus jouées cette semaine)"],
 };
 const wrAdj = g => 100 * (g.w + 5) / (g.w + g.l + 10);
 function renderTeams(M) {
@@ -852,12 +861,25 @@ function renderTeams(M) {
   const by = $("#tm-sort").value, min = +$("#tm-min").value;
   let list = groupTeams(TMS.M); const total = list.length;
   list = list.filter(g => g.w + g.l >= min && (by !== "place" || g.place != null) && (by !== "elo" || g.elo > 0)).sort(TM_SORT[by][0]);
-  $("#teams-hint").textContent = `${total} compositions distinctes, ${list.length} avec au moins ${min} match${min > 1 ? "s" : ""}. Tri : ${TM_SORT[by][1]}. Exemple affiché : le meilleur résultat connu de la compo.`;
-  $("#teams").innerHTML = (list.slice(0, TMS.lim).map(teamBlock).join("") || `<p class="hint">Aucune équipe.</p>`)
+  $("#teams-hint").textContent = `${total} compositions distinctes, ${list.length} avec au moins ${min} match${min > 1 ? "s" : ""}. Tri : ${TM_SORT[by][1]}. ${by === "recent" ? "Exemple affiché : la partie la plus récente de la compo." : "Exemple affiché : le meilleur classement de la compo."}`;
+  $("#teams").innerHTML = (list.slice(0, TMS.lim).map(g => teamBlock(g, by === "recent")).join("") || `<p class="hint">Aucune équipe.</p>`)
     + (list.length > TMS.lim ? `<div class="row" style="justify-content:center;margin-top:8px"><button class="btn ghost sm" id="tm-more">Voir ${Math.min(40, list.length - TMS.lim)} de plus (${list.length - TMS.lim} restantes)</button></div>` : "");
   const more = $("#tm-more"); if (more) more.onclick = () => { TMS.lim += 40; renderTeams(); };
 }
 ["#tm-sort", "#tm-min"].forEach(id => $(id).onchange = () => { TMS.lim = 40; renderTeams(); });
+$("#tm-open-all").onclick = () => $$("#teams details").forEach(d => d.open = true);
+$("#tm-close-all").onclick = () => $$("#teams details").forEach(d => d.open = false);
+// chaque carte (Recherche, fiche) peut être réduite / développée ; l'état est mémorisé
+const FOLD_KEY = "vgcagg.fold.v1"; let FOLD = {}; try { FOLD = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch (e) {}
+function foldCards(root) {
+  root.querySelectorAll(".card > h2").forEach(h => { const card = h.parentElement; if (h.querySelector(".fold")) return;
+    const key = (card.id || "") + "|" + (h.id || (h.textContent || "").trim().slice(0, 40)); if (key === "|") return;
+    const b = document.createElement("button"); b.className = "fold"; b.title = "Réduire / développer";
+    const set = c => { card.classList.toggle("folded", c); b.textContent = c ? "▸" : "▾"; };
+    b.onclick = e => { e.stopPropagation(); const c = !card.classList.contains("folded"); set(c); FOLD[key] = c; try { localStorage.setItem(FOLD_KEY, JSON.stringify(FOLD)); } catch (er) {} };
+    h.appendChild(b); set(!!FOLD[key]); });
+}
+foldCards($("#v-search")); foldCards($("#v-home") || document.body);
 document.addEventListener("click", e => {
   const c = e.target.closest("[data-copy]"); if (c) { navigator.clipboard.writeText(c.closest("details").querySelector("pre").textContent); c.textContent = "Copié ✓"; }
   const s = e.target.closest("[data-saveteam]"); if (s) { const t = T[+s.dataset.saveteam], nt = blankTeam();
@@ -1068,9 +1090,10 @@ function renderFiche() {
     </div>
   </div>
 
-  <div class="card c-yellow"><h2>Équipes de tournoi (top 8, selon les filtres)</h2>${teamsWith.map(teamBlock).join("") || `<p class="hint">Aucune.</p>`}</div>`;
+  <div class="card c-yellow"><h2>Équipes de tournoi (top 8, selon les filtres)</h2>${teamsWith.map(g => teamBlock(g)).join("") || `<p class="hint">Aucune.</p>`}</div>`;
 
   $$("#fsrc button").forEach(b => b.onclick = () => { if (b.disabled) return; ficheSrc = b.dataset.s; renderFiche(); });
+  foldCards($("#fiche"));
   $("#fiche").onclick = e => { const a = e.target.closest("[data-fmv],[data-fit]"); if (!a) return;
     ficheFocus = a.dataset.fmv ? { k: "mv", n: a.dataset.fmv } : { k: "it", n: a.dataset.fit }; renderFocus(); };
   renderFocus();
@@ -1479,7 +1502,7 @@ $("#tm-export-all").onclick = () => { const a = document.createElement("a"); a.h
 $("#tm-import-file").onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const arr = JSON.parse(await f.text());
   arr.forEach(t => { if (t && t.mons) { if (TEAMS.some(x => x.id === t.id)) t.id = uid(); TEAMS.push(t); } }); persist(); renderTeamList(); } catch (err) { $("#teams-store-warn").innerHTML = `<div class="notice">Fichier illisible.</div>`; } e.target.value = ""; };
 
-let curTeam = null, TAB = "vsmeta", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 8 };
+let curTeam = null, TAB = "vsmeta", CALC = { dir: "out", src: "data", weather: "auto", terrain: "auto", intim: "auto", spread: true, helping: false, crit: false, screens: false, fainted: 0, n: 20, wUse: 40 };
 function openTeam(id) { curTeam = TEAMS.find(t => t.id === id); if (!curTeam) return; renderEditor(); $("#tm-editor").scrollIntoView({ behavior: "smooth" }); }
 function renderEditor() {
   const t = curTeam, el = $("#tm-editor");
@@ -1908,8 +1931,13 @@ function teamThreatList(mine, n) {
     const mode = autoMode(sel), base = baseFilter(), M = []; for (let i = 0; i < NT; i++) if (base(T[i]) && matchSel(T[i], sel, mode)) M.push(i);
     let w = 0, l = 0; M.forEach(i => { w += TW[i]; l += TL[i]; });
     const mineSp = new Set(sel.map(s => s.sp));
-    const rows = threatRows(M, pct(w, w + l), 1, 10).filter(r => !mineSp.has(r.k)).sort((a, b) => a.adj - b.adj);
-    if (rows.length >= 3) return { list: rows.slice(0, n).map(r => ({ sp: r.k, note: `ton WR ${r.wr.toFixed(0)}% (${r.g})` })), info: `Les ${n} adversaires contre lesquels des équipes proches de la tienne (${mode === "all" ? "les " + sel.length : "au moins " + mode} Pokémon en commun, ${M.length} équipes) gagnent le moins.` };
+    const baseWr = pct(w, w + l) ?? 50, U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c)), wu = (CALC.wUse ?? 40) / 100;
+    // score = wu × usage (part des équipes, relative au plus joué) + (1 − wu) × menace (écart à ton win rate moyen, ±15 pts = 0 ou 1)
+    const rows = threatRows(M, baseWr, 1, 10).filter(r => !mineSp.has(r.k)).map(r => {
+      const use = (U.c[r.k] || 0) / maxU, thr = Math.max(0, Math.min(1, (baseWr - 100 * r.adj) / 30 + 0.5));
+      return { ...r, use, thr, score: wu * use + (1 - wu) * thr }; }).sort((a, b) => b.score - a.score);
+    if (rows.length >= 3) return { list: rows.slice(0, n).map(r => ({ sp: r.k, note: `ton WR ${r.wr.toFixed(0)}% (${r.g}) · usage ${(100 * (U.c[r.k] || 0) / U.n).toFixed(1)}%` })),
+      info: `Les ${n} adversaires classés à ${Math.round(wu * 100)} % sur l'usage et ${Math.round((1 - wu) * 100)} % sur la menace (win rate des équipes proches de la tienne contre eux : ${mode === "all" ? "les " + sel.length : "au moins " + mode} Pokémon en commun, ${M.length} équipes).` };
   }
   return { list: ING.slice(0, n).map(m => ({ sp: m.s, note: `#${m.r} ladder` })), info: `Les ${n} Pokémon les plus joués au ladder in-game.` };
 }
@@ -1928,7 +1956,8 @@ function renderCalc(el, mine) {
       <label class="f"><input type="checkbox" id="cc-crit" ${CALC.crit ? "checked" : ""}> Coup critique</label>
       <label class="f"><input type="checkbox" id="cc-scr" ${CALC.screens ? "checked" : ""}> Écran / Mur Lumière</label>
       <label class="f">Alliés K.O. <select id="cc-ko">${[0, 1, 2, 3].map(n => `<option ${n === CALC.fainted ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label class="f">Adversaires <select id="cc-n">${[6, 8, 10, 12].map(n => `<option ${n === CALC.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+      <label class="f">Adversaires <select id="cc-n">${[8, 12, 20, 30, 40].map(n => `<option ${n === CALC.n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="f" title="Comment choisir les adversaires : les plus joués, les plus dangereux pour ton équipe, ou un mélange">Priorité <select id="cc-wu">${[[0, "menaces seulement"], [25, "25 % usage / 75 % menace"], [40, "40 % usage / 60 % menace"], [50, "50 / 50"], [60, "60 % usage / 40 % menace"], [100, "usage seulement"]].map(([v, t]) => `<option value="${v}" ${v === (CALC.wUse ?? 40) ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
     <p class="hint">${esc(th.info)} Leurs sets : le plus joué au ladder in-game. Chaque case montre la meilleure attaque, la fourchette de dégâts en % des PV et le nombre de coups pour KO (<span class="ko ko1">1</span> = 1HKO garanti, <span class="ko ko1p">1 · x%</span> = chance de 1HKO). Survole une case pour voir toutes les attaques.</p>
     <div style="overflow:auto"><table class="calc"><thead><tr><th>${out ? "Toi ↓ / Eux →" : "Eux ↓ / Toi →"}</th>${(out ? opp.map(o => o.f) : mine).map(f => `<th>${fighterHead(f)}</th>`).join("")}</tr></thead>
     <tbody>${(out ? mine : opp.map(o => o.f)).map(a => `<tr><td class="rowh">${fighterHead(a)}</td>${(out ? opp.map(o => o.f) : mine).map(d => calcCell(a, d, cond)).join("")}</tr>`).join("")}</tbody></table></div>
@@ -1939,6 +1968,7 @@ function renderCalc(el, mine) {
   [["#cc-spread", "spread"], ["#cc-hh", "helping"], ["#cc-crit", "crit"], ["#cc-scr", "screens"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.checked; renderTab(); });
   $("#cc-ko").onchange = e => { CALC.fainted = +e.target.value; renderTab(); };
   $("#cc-n").onchange = e => { CALC.n = +e.target.value; renderTab(); };
+  $("#cc-wu").onchange = e => { CALC.wUse = +e.target.value; renderTab(); };
 }
 // ---------- Leads (replays Showdown : seule source qui indique qui ouvre le combat)
 const leadsOf = i => T[i][5].filter(m => m[6] & 1).map(m => m[0]);
