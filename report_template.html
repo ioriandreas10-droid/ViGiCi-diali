@@ -173,6 +173,8 @@
   .tchip { border:2px solid var(--line); background:#fff; border-radius:12px; padding:6px 4px; display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; font:600 12.5px Inter, sans-serif; min-height:96px; justify-content:center; }
   .tchip img { width:52px; height:52px; } .tchip.on { border-color:#1f2a37; box-shadow:0 3px 0 #1f2a37; } .tchip span .type { font-size:9px; padding:0 4px; }
   .tm-main { display:grid; grid-template-columns:minmax(340px, 400px) 1fr; gap:12px; align-items:start; }
+  #tm-aside .pt-ic { width:17px; font-size:10px; margin:0; }
+  #tm-aside .card { position:sticky; top:76px; max-height:calc(100vh - 90px); overflow:auto; }
   .tm-right { margin:0; max-height:calc(100vh - 90px); overflow:auto; position:sticky; top:76px; }
   @media (max-width: 1000px) { .tm-main { grid-template-columns:1fr; } .tm-right { max-height:none; position:static; } .tstrip { grid-template-columns:repeat(3, 1fr); } }
   .vm-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(235px, 1fr)); gap:7px; }
@@ -1518,7 +1520,7 @@ function renderEditor() {
       <button class="btn red" id="tm-del">Supprimer</button><button class="btn ghost" id="tm-close">Fermer</button></div>
     <div id="tm-paste-out"></div></div>
     <div class="tstrip" id="tm-strip"></div>
-    <div class="tm-main"><div id="tm-slot"></div>
+    <div class="tm-main"><div><div id="tm-slot"></div><div id="tm-aside"></div></div>
       <div class="card c-purple tm-right"><div class="row" style="margin-bottom:6px"><span class="seg" id="tm-tabs"><button data-t="vsmeta">Vs méta</button><button data-t="partner">Partenaire idéal</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></div>
       <div id="tm-tab"></div></div></div>`;
   $("#tm-name").oninput = e => { t.name = e.target.value; saveTeam(t); renderTeamList(); };
@@ -1597,6 +1599,7 @@ function bindSlot(el, t) {
 function renderTab() {
   if (!curTeam) return; const el = $("#tm-tab"); if (!el) return;
   $$("#tm-tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === TAB));
+  if ($("#tm-aside")) $("#tm-aside").innerHTML = ""; PT.cmp = null;
   const mine = curTeam.mons.map(fighterSafe).filter(Boolean);
   if (!mine.length) { el.innerHTML = `<p class="hint">Ajoute des Pokémon à ton équipe.</p>`; return; }
   if (TAB === "speed") return renderTeamSpeed(el, mine);
@@ -1879,9 +1882,42 @@ function renderPartner(el, mine) {
   $$("[data-useplan]").forEach(b => b.onclick = () => { const [k, slot] = [+b.dataset.useplan, +$("#pt-slot").value]; const pl = PT.plans[k], c = cur;
     curTeam.mons[slot] = { sp: SPK[c.sp], item: pl.item || "", ability: c.f.set.ability || "", nature: pl.nat || "", moves: [0, 1, 2, 3].map(i => c.f.set.moves[i] || ""), spv: pl.spv.slice() };
     saveTeam(curTeam); PT.cand = null; PT.test = null; renderEditor(); });
+  renderAside();
+}
+// panneau de gauche : comparaison des sets du partenaire sélectionné (habituel / pour encaisser / pour 1HKO)
+function renderAside() {
+  const el = $("#tm-aside"); if (!el) return; if (!PT.cmp) { el.innerHTML = ""; return; }
+  const { c, threats, cond } = PT.cmp, f = c.f, ai = atkIdxOf(f);
+  const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
+  const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
+  const okIt = x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x));
+  const defItems = PT.item ? [PT.item] : [...new Set([f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null].filter(okIt))];
+  const offItems = PT.item ? [PT.item] : [...new Set([f.set.item || "", ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
+  const list = [{ lbl: "Habituel", pl: { item: f.set.item || "", nat: f.set.nature || "Serious", spv: (f.set.spv || [0, 0, 0, 0, 0, 0]).slice() } }];
+  survivePlan(f, threats, cond, defItems).slice(0, 2).forEach((pl, i) => list.push({ lbl: "🛡 " + "AB"[i], pl }));
+  koPlan(f, threats, cond, offItems).slice(0, 2).forEach((pl, i) => list.push({ lbl: "⚔ " + "AB"[i], pl }));
+  const seen = new Set(), sets = list.filter(x => { const k = x.pl.item + "|" + x.pl.nat + "|" + x.pl.spv.join(); if (seen.has(k)) return false; seen.add(k); return true; })
+    .map(x => ({ ...x, ev: planEval(f, x.pl, threats, cond) }));
+  const ref = sets[0], nm = t => esc(t.f.mega || SPN[t.sp]);
+  const short = pl => `${esc(pl.item || "sans objet")} · ${esc(pl.nat)} · ${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}`;
+  const cell = e => `<span class="pt-ic ${e.surv ? "g" : "r"}" title="il te fait ${e.take ? e.take.pmin.toFixed(0) + "–" + e.take.pmax.toFixed(0) + "%" : "rien"}">🛡</span><span class="pt-ic ${e.ko ? "g" : e.deal && e.deal.pmax >= 50 ? "o" : "r"}" title="tu lui fais ${e.deal ? e.deal.pmin.toFixed(0) + "–" + e.deal.pmax.toFixed(0) + "%" : "rien"}">⚔</span>`;
+  const diff = x => { if (x === ref) return ""; const g = [], l = [];
+    x.ev.forEach((e, i) => { const r = ref.ev[i];
+      if (e.surv && !r.surv) g.push("encaisse " + nm(e.t)); if (!e.surv && r.surv) l.push("n'encaisse plus " + nm(e.t));
+      if (e.ko && !r.ko) g.push("1HKO " + nm(e.t)); if (!e.ko && r.ko) l.push("ne 1HKO plus " + nm(e.t));
+      if (e.ms > e.os && r.ms <= r.os) g.push("dépasse " + nm(e.t)); if (e.ms <= e.os && r.ms > r.os) l.push("plus lent que " + nm(e.t)); });
+    return `<div style="font-size:12px;margin:2px 0 8px"><b>${x.lbl}</b> vs habituel : ${g.length ? `<span class="good">+ ${g.join(", ")}</span>` : `<span class="mute">rien de gagné</span>`}${l.length ? ` · <span class="bad">− ${l.join(", ")}</span>` : ""} <span class="mute">(Vit ${ref.ev[0]?.ms} → ${x.ev[0]?.ms})</span></div>`; };
+  el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>
+    <p class="hint" style="margin-top:0">Son set habituel, les 2 meilleurs pour encaisser (🛡) et les 2 meilleurs pour 1HKO (⚔), contre tes menaces. ${PT.item ? `Objet imposé : ${esc(PT.item)}.` : "Objets essayés automatiquement."}</p>
+    ${sets.map(x => `<div style="font-size:12px"><b>${x.lbl}</b> : ${short(x.pl)} · <span class="good">🛡 ${x.ev.filter(e => e.surv).length}</span> / <span class="good">⚔ ${x.ev.filter(e => e.ko).length}</span></div>`).join("")}
+    <div style="overflow:auto;margin:8px 0"><table style="font-size:12px"><thead><tr><th>Menace</th>${sets.map(x => `<th style="text-align:center;padding:4px 2px" title="${short(x.pl)}">${x.lbl === "Habituel" ? "Hab." : x.lbl}</th>`).join("")}</tr></thead>
+      <tbody>${threats.map((t, i) => `<tr><td style="white-space:nowrap;max-width:90px;overflow:hidden;text-overflow:ellipsis" title="${nm(t)}">${nm(t)}</td>${sets.map(x => `<td style="text-align:center;white-space:nowrap;padding:3px 1px">${cell(x.ev[i])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${sets.slice(1).map(diff).join("")}
+    <div class="row">${sets.map((x, k) => `<button class="btn ghost sm" data-asidecopy="${k}">Copier ${x.lbl}</button>`).join("")}</div></div>`;
+  $$("[data-asidecopy]").forEach(b => b.onclick = () => { const x = sets[+b.dataset.asidecopy]; copyBtn(b, setPaste(c.sp, { item: x.pl.item, ability: f.set.ability, nature: x.pl.nat, moves: f.set.moves, spv: x.pl.spv })); });
 }
 function partnerDetail(c, threats, mine, cond) {
-  const f = c.f, ai = atkIdxOf(f), goal = PT.goal || "def";
+  const f = c.f, ai = atkIdxOf(f), goal = PT.goal || "def"; PT.cmp = { c, threats, cond };
   const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const auto = goal === "def" ? [f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"]
