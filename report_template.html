@@ -1686,7 +1686,7 @@ function renderVsMeta(el, mine) {
 }
 
 // ---------- Partenaire idéal : quel Pokémon couvre les menaces de mon (mes) Pokémon principal(aux) ?
-let PT = { team: null, mains: [0], thr: null, extra: [], removed: [], n: 5, cand: null, slot: null };
+let PT = { team: null, mains: [0], thr: null, extra: [], removed: [], n: 6, wUse: 40, cand: null, slot: null };
 // objets de Champions : liste Silph + objets vus dans les équipes + nouveautés M-D (au cas où la liste Silph n'est pas encore à jour)
 const ITEMSET = new Set([...(D.items || []).map(x => x[0]), ...D.it, "Assault Vest", "Choice Band", "Choice Specs", "Weakness Policy", "Adrenaline Orb", "Flame Orb", "Toxic Orb", "Mirror Herb"].filter(Boolean));
 const natOf = (up, down) => Object.keys(NATURES).find(n => NATURES[n][0] === up && NATURES[n][1] === down);
@@ -1694,16 +1694,19 @@ const atkIdxOf = f => { const dm = f.moves.map(x => MVI[x]).filter(m => m && m[1
   return dm.filter(m => m[1] === "Physical").length >= dm.filter(m => m[1] === "Special").length ? 1 : 3; };
 // menaces des Pokémon principaux : données (win rate des équipes qui les jouent) + calc (qui peut les 1HKO)
 function partnerThreats(mains, mine) {
-  const out = new Map(), mySp = new Set(mine.map(f => f.sp)), cond = { ...CALC, crit: false };
+  // score = w × usage (relatif au plus joué) + (1 − w) × menace ; menace = max(données : ton WR contre lui, calc : il 1HKO ton principal)
+  const out = new Map(), mySp = new Set(mine.map(f => f.sp)), cond = { ...CALC, crit: false }, wu = (PT.wUse ?? 40) / 100;
   const sel = mains.map(f => ({ sp: f.sp, mv: [], it: -1 })), base = baseFilter(), M = [];
   for (let i = 0; i < NT; i++) if (base(T[i]) && matchSel(T[i], sel, "all")) M.push(i);
-  let w = 0, l = 0; for (const i of M) { w += TW[i]; l += TL[i]; } const baseWr = pct(w, w + l);
-  threatRows(M, baseWr, 1, 15).filter(r => !mySp.has(r.k) && r.d != null && r.d < -3).sort((a, b) => a.adj - b.adj).slice(0, 8)
-    .forEach(r => out.set(r.k, { sp: r.k, why: [`${mains.length > 1 ? "vos" : "ton"} WR ${r.wr.toFixed(0)}% (${r.g} matchs)`], score: (baseWr - r.wr) / 10 }));
-  for (const o of metaList(30)) { if (mySp.has(o.sp)) continue; const of = fighter(commonSet(o.sp)); if (!of) continue;
-    for (const m of mains) { const b = bestHit(of, m, cond).best; if (b && b.pmax >= 100) { const e = out.get(o.sp) || { sp: o.sp, why: [], score: 0 };
-      e.why.push(`${b.ko1 >= 1 ? "1HKO" : "peut 1HKO"} ${m.mega || m.name} (${b.move})`); e.score += b.ko1 >= 1 ? 2 : 1; out.set(o.sp, e); } } }
-  return [...out.values()].sort((a, b) => b.score - a.score);
+  let w = 0, l = 0; for (const i of M) { w += TW[i]; l += TL[i]; } const baseWr = pct(w, w + l) ?? 50;
+  const U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c));
+  const get = sp => out.get(sp) || out.set(sp, { sp, why: [], thr: 0.5, use: (U.c[sp] || 0) / maxU, usePct: 100 * (U.c[sp] || 0) / Math.max(1, U.n) }).get(sp);
+  threatRows(M, baseWr, 1, 15).filter(r => !mySp.has(r.k)).forEach(r => { const thr = Math.max(0, Math.min(1, (baseWr - r.adj) / 30 + 0.5));
+    if (thr > 0.55) { const e = get(r.k); e.thr = Math.max(e.thr, thr); e.why.push(`${mains.length > 1 ? "vos" : "ton"} WR ${r.wr.toFixed(0)}% (${r.g} matchs)`); } });
+  for (const o of metaList(40)) { if (mySp.has(o.sp)) continue; const of = fighter(commonSet(o.sp)); if (!of) continue;
+    for (const m of mains) { const bh = bestHit(of, m, cond).best; if (bh && bh.pmax >= 100) { const e = get(o.sp);
+      e.why.push(`${bh.ko1 >= 1 ? "1HKO" : "peut 1HKO"} ${m.mega || m.name} (${bh.move})`); e.thr = Math.max(e.thr, bh.ko1 >= 1 ? 0.95 : 0.75); } } }
+  return [...out.values()].map(e => ({ ...e, score: wu * e.use + (1 - wu) * e.thr })).sort((a, b) => b.score - a.score);
 }
 // besoin défensif : pour chaque menace, dégât max (toutes ses attaques) selon l'investissement en Déf / Déf. Spé
 function survivePlan(cand, threats, cond, itemsTry, opts = {}) {
@@ -1815,15 +1818,17 @@ function renderPartner(el, mine) {
   const mains = PT.mains.map(j => mine[j]), cond = { ...CALC, crit: false };
   const auto = partnerThreats(mains, mine).filter(t => !PT.removed.includes(t.sp)).slice(0, PT.n);
   const thrSp = [...auto.map(t => t.sp), ...PT.extra.filter(sp => !auto.some(t => t.sp === sp))];
-  const threats = thrSp.map(sp => ({ sp, f: fighter(commonSet(sp)), why: (auto.find(t => t.sp === sp) || { why: ["ajouté à la main"] }).why })).filter(t => t.f);
+  const threats = thrSp.map(sp => { const a = auto.find(t => t.sp === sp); return { sp, f: fighter(commonSet(sp)), why: a ? a.why : ["ajouté à la main"], usePct: a ? a.usePct : null }; }).filter(t => t.f);
   const cands = threats.length ? partnerCands(mains, mine, threats, cond) : [];
   if (PT.test != null) candVariants(PT.test).reverse().forEach(v => { if (!cands.some(c => c.key === v.key)) { const c = evalCand(PT.test, v, threats, cond, PT.pair, mains); if (c) { c.manual = true; cands.unshift(c); } } });
   const shown = cands.slice(0, PT.lim || 25); cands.filter(c => c.manual && !shown.includes(c)).forEach(c => shown.unshift(c));
   const cur = PT.cand != null ? cands.find(c => c.key === PT.cand) : null;
   el.innerHTML = `<p class="hint" style="margin-top:0">${mains.some(m => m.mega) ? `<b>${esc(mains.find(m => m.mega).mega)}</b> prend déjà la Méga (une seule par combat) : les versions Méga des partenaires sont marquées ⚠. ` : ""}1. Choisis ton ou tes Pokémon principaux. 2. L'outil trouve leurs pires menaces (données + calc). 3. Il classe les partenaires qui encaissent et frappent ces menaces, et calcule le spread nécessaire.</p>
     <div class="vm-pick">${mine.map((f, j) => `<button data-mj="${j}" class="${PT.mains.includes(j) ? "on" : ""}"><img src="${sprite(f.sp)}" onerror="this.style.visibility='hidden'">${esc(f.mega || f.name)}${PT.mains.includes(j) ? " ★" : ""}</button>`).join("")}</div>
-    <h3>Menaces de ${mains.map(m => esc(m.mega || m.name)).join(" + ")}</h3>
-    <div>${threats.map(t => `<span class="pt-thr" title="${esc(t.why.join(" · "))}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${t.sp}">${esc(t.f.mega || SPN[t.sp])}</span><span class="mute" style="font-size:11px">${esc(t.why[0] || "")}</span><button data-rm="${t.sp}" title="retirer">×</button></span>`).join("") || `<span class="mute">Aucune menace nette trouvée avec ces filtres.</span>`}
+    <div class="row" style="margin:6px 0"><h3 style="margin:0">Menaces de ${mains.map(m => esc(m.mega || m.name)).join(" + ")}</h3>
+      <label class="f" title="Comment choisir les menaces : les plus jouées, les plus dangereuses, ou un mélange">Priorité <select id="pt-wu">${[[0, "menaces seulement"], [25, "25 % usage / 75 % menace"], [40, "40 % usage / 60 % menace"], [50, "50 / 50"], [60, "60 % usage / 40 % menace"]].map(([v, t]) => `<option value="${v}" ${v === (PT.wUse ?? 40) ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Nombre <select id="pt-n">${[4, 5, 6, 8, 10].map(n => `<option ${n === PT.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+    <div>${threats.map(t => `<span class="pt-thr" title="${esc(t.why.join(" · "))}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${t.sp}">${esc(t.f.mega || SPN[t.sp])}</span><span class="mute" style="font-size:11px">${esc(t.why[0] || "")}${t.usePct != null ? ` · usage ${t.usePct.toFixed(1)}%` : ""}</span><button data-rm="${t.sp}" title="retirer">×</button></span>`).join("") || `<span class="mute">Aucune menace nette trouvée avec ces filtres.</span>`}
       <input id="pt-add" placeholder="+ menace…" style="width:140px;margin-left:4px"></div>
     ${threats.length ? `<h3 style="margin-top:14px">Meilleurs partenaires contre ces menaces</h3>
     <div class="row" style="margin-bottom:6px"><input id="pt-test" placeholder="Tester un Pokémon (ex. Scrafty)…" style="min-width:240px">
@@ -1838,6 +1843,8 @@ function renderPartner(el, mine) {
     <div id="pt-detail">${cur ? partnerDetail(cur, threats, mine, cond) : `<p class="hint">Clique sur un Pokémon pour voir le détail : ce qu'il encaisse, ce qu'il frappe, et le spread / l'objet nécessaires.</p>`}</div>` : ""}`;
   $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; PT.test = null; renderTab(); });
   $$("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); const sp = +b.dataset.rm; PT.removed.push(sp); PT.extra = PT.extra.filter(x => x !== sp); renderTab(); });
+  $("#pt-wu") && ($("#pt-wu").onchange = e => { PT.wUse = +e.target.value; PT.cand = null; renderTab(); });
+  $("#pt-n") && ($("#pt-n").onchange = e => { PT.n = +e.target.value; PT.cand = null; renderTab(); });
   $("#pt-rank") && ($("#pt-rank").onchange = e => { PT.rank = e.target.value; PT.sort = null; renderTab(); });
   $$(".pt-tbl [data-sk]").forEach(th => th.onclick = () => { let k = th.dataset.sk, cur = PT.sort;
     if (/^t\d+$/.test(k)) { k = !cur || cur.k.slice(0, -1) !== k ? k + "d" : cur.k.endsWith("d") ? k + "o" : null; PT.sort = k ? { k, dir: -1 } : null; }
@@ -1975,7 +1982,7 @@ function teamThreatList(mine, n) {
     const baseWr = pct(w, w + l) ?? 50, U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c)), wu = (CALC.wUse ?? 40) / 100;
     // score = wu × usage (part des équipes, relative au plus joué) + (1 − wu) × menace (écart à ton win rate moyen, ±15 pts = 0 ou 1)
     const rows = threatRows(M, baseWr, 1, 10).filter(r => !mineSp.has(r.k)).map(r => {
-      const use = (U.c[r.k] || 0) / maxU, thr = Math.max(0, Math.min(1, (baseWr - 100 * r.adj) / 30 + 0.5));
+      const use = (U.c[r.k] || 0) / maxU, thr = Math.max(0, Math.min(1, (baseWr - r.adj) / 30 + 0.5));
       return { ...r, use, thr, score: wu * use + (1 - wu) * thr }; }).sort((a, b) => b.score - a.score);
     if (rows.length >= 3) return { list: rows.slice(0, n).map(r => ({ sp: r.k, note: `ton WR ${r.wr.toFixed(0)}% (${r.g}) · usage ${(100 * (U.c[r.k] || 0) / U.n).toFixed(1)}%` })),
       info: `Les ${n} adversaires classés à ${Math.round(wu * 100)} % sur l'usage et ${Math.round((1 - wu) * 100)} % sur la menace (win rate des équipes proches de la tienne contre eux : ${mode === "all" ? "les " + sel.length : "au moins " + mode} Pokémon en commun, ${M.length} équipes).` };
