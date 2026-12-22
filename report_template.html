@@ -1536,6 +1536,7 @@ function openTeam(id) { curTeam = TEAMS.find(t => t.id === id); if (!curTeam) re
 function renderEditor() {
   const t = curTeam, el = $("#tm-editor");
   el.innerHTML = `<div class="card"><div class="row"><input id="tm-name" value="${esc(t.name)}" style="flex:1;font:700 16px var(--px)">
+      <label class="f" title="Oriente toute l'analyse : objets proposés, spreads, nombre de coups à tenir, menaces prioritaires">Style <select id="tm-style"><option value="std" ${teamStyle() === "std" ? "selected" : ""}>standard</option><option value="tank" ${teamStyle() === "tank" ? "selected" : ""}>Tanky (bulk, sans Perish)</option><option value="perish" ${isPerish() ? "selected" : ""}>Perish trap (tanky)</option></select></label>
       <button class="btn" id="tm-analyse" title="Envoyer les 6 Pokémon dans la Recherche">Analyser (menaces)</button>
       <button class="btn ghost" id="tm-paste">Exporter le paste</button><button class="btn ghost" id="tm-dup">Dupliquer</button>
       <button class="btn red" id="tm-del">Supprimer</button><button class="btn ghost" id="tm-close">Fermer</button></div>
@@ -1545,6 +1546,8 @@ function renderEditor() {
       <div class="card c-purple tm-right"><div class="row" style="margin-bottom:6px"><span class="seg" id="tm-tabs"><button data-t="vsmeta">Vs méta</button><button data-t="goals">🎯 Objectifs</button><button data-t="compl">🧩 Complémentaire</button><button data-t="partner">Partenaire idéal</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></div>
       <div id="tm-tab"></div></div></div>`;
   $("#tm-name").oninput = e => { t.name = e.target.value; saveTeam(t); renderTeamList(); };
+  $("#tm-style").onchange = e => { t.style = e.target.value; saveTeam(t); applyStyleDefaults(); renderTab(); };
+  applyStyleDefaults();
   $("#tm-close").onclick = () => { el.innerHTML = ""; curTeam = null; };
   $("#tm-del").onclick = () => { const b = $("#tm-del"); if (b.dataset.confirm) { TEAMS = TEAMS.filter(x => x.id !== t.id); TOMB[t.id] = Date.now(); persist(); el.innerHTML = ""; curTeam = null; renderTeamList(); } else { b.dataset.confirm = 1; b.textContent = "Confirmer la suppression ?"; } };
   $("#tm-dup").onclick = () => { const c = JSON.parse(JSON.stringify(t)); c.id = uid(); c.name += " (copie)"; saveTeam(c); renderTeamList(); openTeam(c.id); };
@@ -1798,13 +1801,23 @@ function rankThreats(targets, mine) {
     const mvTypes = [...new Set(of.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2]).map(m => m[0]))];
     const typ = targets.filter(t => mvTypes.some(ty => (ABIL_IMMUNE[t.ability] === ty ? 0 : eff(ty, t.types)) > 1)).length / nT;
     const r = wr.get(sp), conf = r ? r.g / (r.g + 50) : 0, d0 = r ? Math.max(0, Math.min(1, (baseWr - r.adj) / 30 + 0.5)) : 0.5, data = 0.5 + (d0 - 0.5) * conf;
-    const danger = 0.45 * calc + 0.35 * data + 0.2 * typ, freq = (U.c[sp] || 0) / maxU;
+    let danger = 0.45 * calc + 0.35 * data + 0.2 * typ; const freq = (U.c[sp] || 0) / maxU;
+    // style Perish : ce qui casse le piège (Spectre non piégé, Anti-Bruit, Taunt / Encore / Roar…)
+    let breaker = null;
+    if (isPerish()) { const ab = of.ability, mvs = of.moves;
+      if ((of.types || []).includes("Ghost")) breaker = "Spectre : échappe à Shadow Tag";
+      else if (ab === "Soundproof") breaker = "Anti-Bruit : immunisé à Perish Song";
+      else if (ab === "Good as Gold") breaker = "Good as Gold : bloque Yawn / Parting Shot…";
+      const dis = mvs.find(m => ["Taunt", "Encore", "Imprison", "Roar", "Whirlwind", "Clear Smog", "Haze", "U-turn", "Volt Switch", "Flip Turn", "Parting Shot", "Teleport"].includes(m));
+      if (!breaker && dis) breaker = `${dis} : perturbe le piège`;
+      if (breaker) danger = Math.min(1, danger + 0.15); }
     const who = targets.length === 1 ? (targets[0].mega || targets[0].name) : null, why = [];
     if (koP) { const b = hits.find(x => x && x.pmax >= 100); why.push(who ? `${ko ? "1HKO" : "peut 1HKO"} ${who} (${b.move})` : `1HKO ${koP} membre${koP > 1 ? "s" : ""}`); }
     else if (hurt) why.push(who ? `${Math.round(Math.max(...hits.map(b => b ? b.pmax : 0)))} % sur ${who}` : `frappe ${hurt} membre${hurt > 1 ? "s" : ""} à +60 %`);
     if (r && r.d < -3) why.push(`${targets.length > 1 ? "WR équipe" : "ton WR"} ${r.wr.toFixed(0)}% (${r.g})`);
+    if (breaker) why.unshift(breaker);
     return { sp, f: of, ko: koP, hurt, wr: r, calc, data, typ, danger, freq, usePct: 100 * (U.c[sp] || 0) / Math.max(1, U.n), why, score: danger * Math.pow(Math.max(freq, 1e-4), RANK_K) }; })
-    .filter(x => x && x.danger >= 0.5 && (x.koP || x.ko || x.hurt || (x.wr && x.wr.d < -3)))
+    .filter(x => x && x.danger >= 0.5 && (x.koP || x.ko || x.hurt || (x.wr && x.wr.d < -3) || (isPerish() && x.why[0] && /piège|Perish|bloque/.test(x.why[0]))))
     .sort((a, b) => b.score - a.score);
 }
 const partnerThreats = (mains, mine) => rankThreats(mains, mine);
@@ -1871,7 +1884,7 @@ function koPlan(cand, threats, cond, itemsTry) {
 }
 // un seul Pokémon peut méga-évoluer par combat : si le principal est Méga, le partenaire est testé avec son meilleur objet hors pierre
 function noMegaSet(sp) { const st = commonSet(sp); if (!isMegaStone(st.item)) return st; const f = FULL[sp], g = ingBySp[sp];
-  const alt = (f ? sorted(f.it).map(x => D.it[x]) : []).concat(g ? g.it.map(x => x[0]) : []).find(x => x && !isMegaStone(x)); return { ...st, item: alt || "", wasMega: st.item }; }
+  const alt = (f ? sorted(f.it).map(x => D.it[x]) : []).concat(g ? g.it.map(x => x[0]) : []).find(x => x && !isMegaStone(x) && itemOkStyle(x)); return { ...st, item: alt || "", wasMega: st.item }; }
 const partnerSet = (sp, mains) => mains.some(m => m.mega) ? noMegaSet(sp) : commonSet(sp);
 // une ligne par version : sans Méga (objet hors pierre) et, si le Pokémon a une Méga, sa version Méga
 function candVariants(sp) { const cs = commonSet(sp), out = [];
@@ -1993,7 +2006,7 @@ function renderAside() {
   const { c, threats, cond } = PT.cmp, f = c.f, ai = atkIdxOf(f), refLabel = PT.cmp.refLabel || "Habituel", forced = "item" in PT.cmp ? PT.cmp.item : PT.item;
   const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
-  const okIt = x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x));
+  const okIt = x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x)) && itemOkStyle(x);
   // une Méga garde sa pierre ; pas de Veste de Combat / objet Choix avec des capacités de statut (Perish Song, Protect…)
   const keepStone = isMegaStone(f.set.item), status = f.moves.some(m => isStatusMv(m));
   const defItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"].filter(okIt))];
@@ -2047,7 +2060,7 @@ function partnerDetail(c, threats, mine, cond) {
   const status0 = f.moves.some(m => isStatusMv(m)), stone0 = isMegaStone(f.set.item);
   const auto = stone0 ? [f.set.item] : goal === "def" ? [f.set.item || "", status0 ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"]
     : [f.set.item || "", status0 ? null : ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", "Expert Belt", typeItem];
-  const items = PT.item ? [PT.item] : [...new Set(auto.filter(x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x))))];
+  const items = PT.item ? [PT.item] : [...new Set(auto.filter(x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x)) && itemOkStyle(x)).concat(isTank() ? PERISH_PREF.filter(x => ITEMSET.has(x)).slice(0, 2) : []))];
   const seen = new Set(), plans = (goal === "def" ? survivePlan(f, threats, cond, items) : koPlan(f, threats, cond, items))
     .filter(pl => { const k = pl.item + "|" + pl.cov.join(",") + "|" + pl.tot; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, PT.item ? 3 : 4); PT.plans = plans;
   const hasStatus = f.moves.some(m => isStatusMv(m));
@@ -2082,6 +2095,19 @@ function partnerDetail(c, threats, mine, cond) {
     <p class="hint">Sets adverses : les plus joués. Objets testés : ${items.map(x => esc(x || "sans objet")).join(", ")} (seulement ceux qui existent dans Champions). Change l'objet pour tester n'importe lequel.</p>`;
 }
 
+// valeurs par défaut des onglets selon le style (seulement tant que l'utilisateur ne les a pas changées)
+let STYLE_APPLIED = null;
+function applyStyleDefaults() { const st = teamStyle() + "|" + (curTeam && curTeam.id); if (STYLE_APPLIED === st) return; STYLE_APPLIED = st;
+  if (isTank()) { VM.turns = 3; PT.rank = "def"; CP.req = isPerish() ? ["Protect"] : ["Fake Out", "Protect"]; CP.tank = 0.5; Object.values(GOALS).forEach(g => g.turns = g.turns || 3); }
+  else { VM.turns = 1; PT.rank = "bal"; CP.req = ["Fake Out", "Protect"]; CP.tank = 0; } }
+// ---------- Style d'équipe : oriente toute l'analyse (ex. Perish trap tanky)
+const PERISH_BAN = ["Grassy Seed", "Electric Seed", "Psychic Seed", "Misty Seed", "Choice Band", "Choice Specs", "Choice Scarf", "Assault Vest", "Focus Sash", "White Herb", "Power Herb"];
+const PERISH_PREF = ["Leftovers", "Sitrus Berry", "Rocky Helmet", "Covert Cloak", "Safety Goggles", "Mental Herb"];
+const teamStyle = () => (curTeam && curTeam.style) || "std";
+const isPerish = () => teamStyle() === "perish";
+const isTank = () => teamStyle() === "tank" || isPerish();   // bulky : tenir sur la durée, Perish ou pas
+const TANK_BAN = ["Choice Band", "Choice Specs", "Choice Scarf", "Focus Sash", "White Herb", "Power Herb"];
+const itemOkStyle = it => !it || (isPerish() ? !PERISH_BAN.includes(it) : isTank() ? !TANK_BAN.includes(it) : true);
 // set adapté : garde les attaques choisies et complète avec ce que jouent les sets complets qui les ont
 // Pokémon principaux pour le set adapté : ceux de l'onglet Partenaire (★), sinon le 1er de l'équipe ; attaques distinctives = < 60 % de ses sets
 // copie un set au format Showdown (EVs = Stat Points)
@@ -2112,13 +2138,16 @@ function fitSet(sp, want, ctx = [], usedItems = []) {
   const top = map => sorted(map)[0], base = commonSet(sp), n = hits.length;
   const moves = [...want]; for (const x of sorted(c.mv)) { if (moves.length >= 4) break; const nm = D.mv[x]; if (!moves.includes(nm)) moves.push(nm); }
   for (const nm of base.moves) { if (moves.length >= 4) break; if (nm && !moves.includes(nm)) moves.push(nm); }
-  const itemPick = n ? sorted(c.it).map(x => D.it[x]).find(x => x && !usedItems.includes(x)) : null;
-  const set = { sp: SPK[sp], item: itemPick || (usedItems.includes(base.item) ? "" : base.item), ability: n ? D.ab[top(c.ab)] || base.ability : base.ability,
+  // style Perish : pas de Graines / objets Choix / Veste / Ceinture Force… et Protect ajouté s'il est joué
+  if (isTank() && !moves.includes("Protect") && moveShare(sp, "Protect") >= 0.08) { const j = moves.length < 4 ? moves.length : [...moves].reverse().findIndex(x => !want.includes(x)); if (j >= 0) moves[moves.length < 4 ? j : 3 - j] = "Protect"; }
+  const itemPick = n ? (sorted(c.it).map(x => D.it[x]).find(x => x && !usedItems.includes(x) && itemOkStyle(x) && !isMegaStone(x) === !isMegaStone(base.item) || (x && isMegaStone(x) && isMegaStone(base.item) && !usedItems.includes(x)))
+    || (isTank() ? PERISH_PREF.find(x => !usedItems.includes(x) && ITEMSET.has(x)) : null)) : null;
+  const set = { sp: SPK[sp], item: itemPick || (usedItems.includes(base.item) || !itemOkStyle(base.item) ? "" : base.item), ability: n ? D.ab[top(c.ab)] || base.ability : base.ability,
     nature: n ? D.na[top(c.na)] || base.nature : base.nature, moves: [0, 1, 2, 3].map(k => moves[k] || ""), spv: [0, 0, 0, 0, 0, 0] };
   // Stat Points : spreads du ladder compatibles avec les attaques (physique / spécial / Distorsion), sinon un spread type
   const cats = set.moves.map(x => (MVI[x] || [])[1]), ph = cats.filter(x => x === "Physical").length, spc = cats.filter(x => x === "Special").length, tr = set.moves.includes("Trick Room");
   const support = set.moves.filter(x => ["Perish Song", "Follow Me", "Rage Powder", "Trick Room", "Tailwind", "Helping Hand", "Will-O-Wisp", "Thunder Wave", "Spore", "Encore", "Yawn"].includes(x)).length;
-  const tanky = support >= 2 || set.moves.includes("Perish Song");
+  const tanky = support >= 2 || set.moves.includes("Perish Song") || isTank();
   const ok = v => (tanky ? v[0] >= 16 : (ph > spc ? v[1] >= 16 : spc > ph ? v[3] >= 16 : true)) && (!tr || v[5] <= 8);
   const g = ingBySp[sp], spr = (g ? g.spr : []).map(([x, p]) => [parseSpread(x), p]).find(([v]) => ok(v));
   if (spr) set.spv = spr[0];
@@ -2126,8 +2155,10 @@ function fitSet(sp, want, ctx = [], usedItems = []) {
   else { const a = ph > spc ? 1 : spc > ph ? 3 : null; set.spv = a ? (tr ? [32, 0, 0, 0, 0, 0] : [2, 0, 0, 0, 0, 32]) : [32, 0, 2, 0, 32, 0]; if (a) set.spv[a] = 32; if (tr && a) set.spv[2] = 2; }
   const dropped = ids.filter(x => !req.includes(x)).map(x => D.mv[x]).concat(unseen);
   const ctxTxt = tier && tier.lbl ? ` joués avec ${ctx.map(c => SPN[c.sp] + (tier.lbl === "full" && c.mv.length ? " (" + c.mv.map(x => D.mv[x]).join(", ") + ")" : "")).join(" + ")}` : ctx.length ? " (aucun joué avec " + ctx.map(c => SPN[c.sp]).join(" + ") + " : sets généraux)" : "";
-  const note = n ? `Basé sur ${n} set${n > 1 ? "s" : ""} complet${n > 1 ? "s" : ""}${ctxTxt}${dropped.length ? ` (aucun set avec ${dropped.join(" + ")} en plus : contrainte relâchée)` : ""}. SP : ${spr ? "spread du ladder in-game" : tanky ? "spread tank par défaut, à affiner avec « Trouver le spread » dans Vs méta" : "spread type"}.`
+  const styleTxt = isPerish() ? " Style Perish : objets offensifs / Graines exclus, Protect privilégié, spread tank." : isTank() ? " Style Tanky : pas d'objet Choix / Ceinture Force, Protect privilégié, spread tank." : "";
+  const note0 = n ? `Basé sur ${n} set${n > 1 ? "s" : ""} complet${n > 1 ? "s" : ""}${ctxTxt}${dropped.length ? ` (aucun set avec ${dropped.join(" + ")} en plus : contrainte relâchée)` : ""}. SP : ${spr ? "spread du ladder in-game" : tanky ? "spread tank par défaut, à affiner avec « Trouver le spread » dans Vs méta" : "spread type"}.`
     : `Aucun set connu avec ces attaques : objet / talent / nature du set courant, SP ${spr ? "du ladder" : "type"}.`;
+  const note = note0 + styleTxt;
   // ce que jouent les autres à côté du principal et qui manque à ton set (ex. U-turn / Protect avec Gengar Perish)
   let miss = "";
   if (ctx.length) { const all = collect([], ctx.map(c => ({ sp: c.sp, mv: [] }))), inF = all.filter(h => h[1]), base2 = inF.length >= 10 ? inF : all;
@@ -2291,7 +2322,7 @@ function renderCompl(el, mine0) {
 // ---------- 🎯 Objectifs : spread sur mesure (1HKO X, encaisser Y, plus rapide que Z, avec tel objet)
 let GOALS = {};  // par équipe + emplacement : { ko:[sp], tank:[sp], fast:[sp], item:"cur"|"auto"|nom, nature:"auto"|nom, rest:"bulk"|"atk"|"spe", tw:false }
 const goalKey = () => curTeam.id + "|" + ACT;
-function goalsOf() { return GOALS[goalKey()] ||= { ko: [], tank: [], fast: [], item: "cur", nature: "auto", rest: "bulk", tw: false }; }
+function goalsOf() { return GOALS[goalKey()] ||= { ko: [], tank: [], fast: [], item: "cur", nature: "auto", rest: "bulk", tw: false, turns: isTank() ? 3 : 1 }; }
 function solveGoals(me, G, cond) {
   const set0 = me.set, sp0 = spByKey[set0.sp], status = me.moves.some(m => isStatusMv(m)), stone = isMegaStone(set0.item);
   const tf = sp => fighter(commonSet(sp));
@@ -2299,7 +2330,7 @@ function solveGoals(me, G, cond) {
   const stab = me.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && me.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const items = G.item === "cur" ? [set0.item || ""] : G.item !== "auto" ? [G.item]
-    : stone ? [set0.item] : [...new Set([set0.item || "", "Sitrus Berry", "Leftovers", ...resistBerriesFor(me, TK), "Life Orb", "Expert Belt", typeItem, status ? null : "Choice Band", status ? null : "Choice Specs", status ? null : "Assault Vest", me.nfe ? "Eviolite" : null].filter(x => x != null && (x === "" || x === set0.item || ITEMSET.has(x))))];
+    : stone ? [set0.item] : [...new Set([set0.item || "", "Sitrus Berry", "Leftovers", ...resistBerriesFor(me, TK), "Life Orb", "Expert Belt", typeItem, status ? null : "Choice Band", status ? null : "Choice Specs", status ? null : "Assault Vest", me.nfe ? "Eviolite" : null].filter(x => x != null && (x === "" || x === set0.item || ITEMSET.has(x)) && itemOkStyle(x)))];
   // natures « sensées » : jamais de + sur une stat d'attaque inutilisée (ex. +Atq sur un Gengar spécial),
   // et le − de préférence sur cette stat inutilisée
   const cats = me.moves.map(m => (MVI[m] || [])[1]), usesPhys = cats.includes("Physical"), usesSpec = cats.includes("Special");
