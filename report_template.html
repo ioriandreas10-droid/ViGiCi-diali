@@ -2189,7 +2189,7 @@ function moveShare(sp, mv) { const f = FULL[sp], i = D.mv.indexOf(mv), g = ingBy
 // menaces de l'équipe entière : usage + nombre de membres qu'elles mettent en danger (calc) + win rate (données)
 const teamThreats = mine => rankThreats(mine, mine);
 function renderCompl(el, mine0) {
-  if (CP.team !== curTeam.id) CP = { ...CP, team: curTeam.id, extra: [], removed: [], slot: null };
+  if (CP.team !== curTeam.id) CP = { ...CP, team: curTeam.id, extra: [], removed: [], slot: null, tests: [] };
   // emplacement à remplir : choisi, sinon le 1er vide, sinon le Pokémon sélectionné ; on analyse les 5 autres
   const firstEmpty = curTeam.mons.findIndex(m => !(m && m.sp && spByKey[m.sp] != null));
   const slot = CP.slot != null ? CP.slot : firstEmpty >= 0 ? firstEmpty : ACT;
@@ -2204,9 +2204,12 @@ function renderCompl(el, mine0) {
     for (const x of TSP[i]) { if (mySp.has(x)) continue; const r = pair.get(x) || pair.set(x, [0, 0, 0]).get(x); r[0]++; r[1] += TW[i]; r[2] += TL[i]; } }
   const megaUsed = mine.some(f => f.mega);
   const pool = [...new Set([...metaList(90).map(x => x.sp), ...ING.slice(0, 90).map(m => m.s)])].filter(sp => !mySp.has(sp));
-  const cands = pool.map(sp => {
-    const share = CP.req.map(mv => moveShare(sp, mv)); if (share.some(v => v < 0.08)) return null;
-    const roles = CP.roles.map(k => roleOk(sp, k, CP.sub[k])); if (roles.some(r => !r)) return null;
+  // forced = Pokémon ajouté à la main : évalué même s'il ne remplit pas le rôle (les manques sont signalés)
+  const evalC = (sp, forced) => {
+    const share = CP.req.map(mv => moveShare(sp, mv)); if (!forced && share.some(v => v < 0.08)) return null;
+    const roles0 = CP.roles.map(k => roleOk(sp, k, CP.sub[k])); if (!forced && roles0.some(r => !r)) return null;
+    const miss = [...CP.req.filter((m, i) => share[i] < 0.08), ...CP.roles.filter((k, i) => !roles0[i]).map(k => CP_ROLES[k].lbl)];
+    const roles = roles0.filter(Boolean);
     const st = { ...(megaUsed ? noMegaSet(sp) : commonSet(sp)) }, mv = st.moves.slice();
     roles.forEach(r => { if (r.ab) st.ability = r.ab; if (r.mv && !mv.includes(r.mv) && !CP.req.includes(r.mv)) { const j = mv.map((x, i) => [x, i]).filter(([x]) => !CP.req.includes(x)).pop()?.[1]; if (j != null) mv[j] = r.mv; } });
     CP.req.forEach(r => { if (!mv.includes(r)) { const k = mv.findIndex(x => !x || !CP.req.includes(x) && isStatusMv(x)) ; const j = k >= 0 ? k : mv.map((x, i) => [x, i]).filter(([x]) => !CP.req.includes(x)).pop()?.[1]; if (j != null) mv[j] = r; } });
@@ -2219,8 +2222,9 @@ function renderCompl(el, mine0) {
     const pr = pair.get(sp) || [0, 0, 0], adj = (pr[1] + 5) / (pr[1] + pr[2] + 10);
     const nW = cells.filter(c => c.du.res === "win").length, nL = cells.filter(c => c.du.res === "lose").length, duel = (nW - nL * 0.5 + cells.length * 0.5) / Math.max(1, cells.length * 1.5);
     const score = .3 * checks / Math.max(1, cells.length) + .2 * duel + .15 * cover.length / Math.max(1, weakT.length) + .2 * tank + .15 * Math.max(0, Math.min(1, (adj - .4) / .2));
-    return { sp, f, cells, checks, nS, nW, nL, tank, cover, pr, adj, share, roles, score }; }).filter(Boolean)
-    .filter(c => c.nS >= Math.ceil(CP.tank * c.cells.length));
+    return { sp, f, cells, checks, nS, nW, nL, tank, cover, pr, adj, share, roles, score, miss, manual: forced }; };
+  const cands = pool.map(sp => evalC(sp, false)).filter(Boolean).filter(c => c.nS >= Math.ceil(CP.tank * c.cells.length));
+  (CP.tests || []).forEach(sp => { if (mySp.has(sp)) return; const i = cands.findIndex(c => c.sp === sp); if (i >= 0) { cands[i].manual = true; return; } const c = evalC(sp, true); if (c) cands.push(c); });
   const tm = String(CP.sort).match(/^t(\d+)([do])$/);
   const key = tm ? (c => { const x = c.cells[+tm[1]] || {}; return tm[2] === "d" ? -x.take : x.dealMin; })
     : { score: c => c.score, nW: c => c.nW - c.nL / 10 + c.score / 100, nL: c => -c.nL + c.score / 100, checks: c => c.checks + c.score / 10, tank: c => c.tank, cover: c => c.cover.length + c.score / 10, wr: c => c.pr[0] >= 20 ? c.adj : -1 }[CP.sort];
@@ -2240,13 +2244,14 @@ function renderCompl(el, mine0) {
       <input id="cp-req" placeholder="+ attaque obligatoire…" style="width:170px"></div>
     <div class="row" style="margin:2px 0 4px"><span class="mute" style="font-size:12px">Rôles :</span>${Object.entries(CP_ROLES).map(([k, R]) => `<button class="btn ${CP.roles.includes(k) ? "" : "ghost"} sm" data-crole="${k}">${R.lbl}</button>${k === "weather" && CP.roles.includes(k) ? `<select data-csub="weather"><option value="">n'importe laquelle</option>${[["sun", "Soleil"], ["rain", "Pluie"], ["sand", "Sable"], ["snow", "Neige"]].map(([v, t]) => `<option value="${v}" ${CP.sub.weather === v ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}${k === "terrain" && CP.roles.includes(k) ? `<select data-csub="terrain"><option value="">n'importe lequel</option>${[["grassy", "Herbu"], ["psychic", "Psychique"], ["electric", "Électrique"], ["misty", "Brumeux"]].map(([v, t]) => `<option value="${v}" ${CP.sub.terrain === v ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}`).join("")}
       <label class="f">Encaisse au moins <select id="cp-tank">${[[0, "peu importe"], [.5, "la moitié"], [.75, "les 3/4"], [1, "toutes"]].map(([v, t]) => `<option value="${v}" ${v === CP.tank ? "selected" : ""}>${t}</option>`).join("")}</select> des menaces</label>
+      <input id="cp-test" placeholder="+ tester un Pokémon…" style="width:170px" title="Ajoute ta propre idée au tableau, même si elle ne remplit pas le rôle">
       <label class="f">Afficher <select id="cp-lim">${[12, 25, 50].map(n => `<option ${n === CP.lim ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
     <p class="hint" style="margin:0 0 6px">Un Pokémon n'est proposé que si au moins 8 % de ses sets jouent ${CP.req.map(esc).join(" + ") || "—"}${CP.roles.length ? " et remplissent : " + CP.roles.map(k => CP_ROLES[k].lbl).join(", ") : ""}. Il est testé avec son set habituel, ces attaques ajoutées${megaUsed ? ", sans Méga (ton équipe a déjà la sienne)" : ""}. Check = il encaisse la menace <b>et</b> lui met au moins 50 %.</p><p class="hint" style="margin:0 0 6px">🛡 dégâts reçus : <span class="pt-ic g">vert &lt; 50 %</span><span class="pt-ic y">50–75</span><span class="pt-ic o">75–99</span><span class="pt-ic r">1HKO possible</span> · ⚔ dégâts infligés : <span class="pt-ic g">1HKO sûr</span><span class="pt-ic y">1HKO possible</span><span class="pt-ic o">≥ 50 %</span><span class="pt-ic r">&lt; 50 %</span> · duel 1v1 (qui joue en premier, priorités comprises) : <span class="pt-ic g">✅ gagné</span><span class="pt-ic r">❌ perdu</span><span class="pt-ic y">⚠ échange</span></p>
     ${cands.length ? `<div style="overflow:auto"><table class="pt-tbl"><thead><tr><th></th><th style="cursor:pointer" data-csort="name">Pokémon${CP.sort === "name" ? " ↑" : ""}</th>${threats.map((t, i) => { const on = tm && +tm[1] === i ? tm[2] : null;
         return `<th style="text-align:center;font-size:10px;cursor:pointer" data-csort="t${i}" title="Clic : qui encaisse le mieux ${esc(SPN[t.sp])} (🛡), re-clic : qui le frappe le plus fort (⚔)">${spr(t.sp)}<div>${esc(SPN[t.sp])}${on === "d" ? " 🛡↓" : on === "o" ? " ⚔↓" : ""}</div></th>`; }).join("")}
       ${th("checks", "Checks", "menaces qu'il encaisse et frappe")}${th("nW", "✅", "duels gagnés")}${th("nL", "❌", "duels perdus (tri : le moins d'abord)")}${th("tank", "🛡", "encaissement moyen")}${th("cover", "Types", "faiblesses de type de l'équipe qu'il résiste")}${th("wr", "WR équipe", "win rate des équipes avec au moins 3 de tes Pokémon + lui (20 parties min.)")}${th("score", "Score", "30 % checks, 20 % duels, 20 % encaissement, 15 % types, 15 % win rate")}</tr></thead>
-      <tbody>${cands.slice(0, CP.lim).map(c => `<tr><td><button class="addbtn" data-cadd="${c.sp}" title="Mettre ${esc(SPN[c.sp])} en ${slot + 1} avec un set ${esc(CP.req.join(" + "))} adapté à ton équipe">+</button></td>
-        <td>${mon(c.sp)}<div class="mute" style="font-size:10.5px">${[...CP.req.map((m, i) => `${esc(m)} ${Math.round(c.share[i] * 100)}%`), ...c.roles.map(r => `${esc(r.ab || r.mv)} ${Math.round(r.p * 100)}%`)].join(" · ")}</div></td>
+      <tbody>${[...cands.slice(0, CP.lim), ...cands.slice(CP.lim).filter(c => c.manual)].map(c => `<tr class="${c.manual ? "sel" : ""}"><td><button class="addbtn" data-cadd="${c.sp}" title="Mettre ${esc(SPN[c.sp])} en ${slot + 1} avec un set ${esc(CP.req.join(" + "))} adapté à ton équipe">+</button></td>
+        <td>${mon(c.sp)}${c.manual ? `<span class="tag">testé</span><button class="x" data-ctrm="${c.sp}" title="retirer de la liste" style="margin-left:2px">×</button>` : ""}${c.miss && c.miss.length ? `<div class="bad" style="font-size:10.5px">ne remplit pas : ${c.miss.map(esc).join(", ")}</div>` : ""}<div class="mute" style="font-size:10.5px">${[...CP.req.map((m, i) => `${esc(m)} ${Math.round(c.share[i] * 100)}%`), ...c.roles.map(r => `${esc(r.ab || r.mv)} ${Math.round(r.p * 100)}%`)].join(" · ")}</div></td>
         ${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}
         <td class="num"><b>${c.checks}</b>/${c.cells.length}</td><td class="num good"><b>${c.nW}</b></td><td class="num bad"><b>${c.nL}</b></td><td class="num">${Math.round(c.tank * 100)}</td>
         <td style="white-space:nowrap">${c.cover.map(w => typeBadge(w.t)).join("") || `<span class="mute">–</span>`}</td>
@@ -2257,6 +2262,8 @@ function renderCompl(el, mine0) {
   $$("[data-crole]").forEach(b => b.onclick = () => { const k = b.dataset.crole; CP.roles = CP.roles.includes(k) ? CP.roles.filter(x => x !== k) : [...CP.roles, k]; renderTab(); });
   $$("[data-csub]").forEach(x => x.onchange = e => { CP.sub[x.dataset.csub] = e.target.value; renderTab(); });
   $("#cp-slot").onchange = e => { CP.slot = +e.target.value; renderTab(); };
+  attachSpeciesPicker($("#cp-test"), v => { const sp = findSp(v); if (sp != null) { CP.tests = [...new Set([...(CP.tests || []), sp])]; } renderTab(); });
+  $$("[data-ctrm]").forEach(b => b.onclick = e => { e.stopPropagation(); CP.tests = (CP.tests || []).filter(x => x !== +b.dataset.ctrm); renderTab(); });
   $$("[data-crm]").forEach(b => b.onclick = () => { const sp = +b.dataset.crm; CP.removed.push(sp); CP.extra = CP.extra.filter(x => x !== sp); renderTab(); });
   $$("[data-creq]").forEach(b => b.onclick = () => { CP.req = CP.req.filter(x => x !== b.dataset.creq); renderTab(); });
   attachSpeciesPicker($("#cp-add"), v => { const sp = findSp(v); if (sp != null) { CP.extra.push(sp); CP.removed = CP.removed.filter(x => x !== sp); } renderTab(); });
