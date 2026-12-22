@@ -1264,6 +1264,8 @@ function rawDamage(att, def, move, cond = {}) {
   if (!bp) return null;
   let ateBoost = false;
   if (type === "Normal" && ATE_ABIL[att.ability] && !["Weather Ball"].includes(move)) { type = ATE_ABIL[att.ability]; ateBoost = true; }
+  if (att.ability === "Liquid Voice" && hasF(move, MF.sound)) type = "Water";  // Voix Liquide : les attaques sonores deviennent Eau
+  if (att.ability === "Normalize" && !["Weather Ball"].includes(move)) type = "Normal";
   // --- immunités
   let e = eff(type, def.types);
   if (type === "Ground" && !grounded({ ...def, ability: dAb }) && move !== "Thousand Arrows") e = 0;
