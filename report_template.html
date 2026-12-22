@@ -1684,6 +1684,12 @@ function renderVsMeta(el, mine) {
     ${VM.mode === "def" ? `<div class="pt-sp" id="vm-opt" style="margin:0 0 8px">${VM.opt && VM.opt.key === ACT + "|" + JSON.stringify(curTeam.mons[ACT]) ? VM.opt.html
       : `<button class="btn sm" id="vm-opt-go">🛡 Trouver le spread qui encaisse le plus de ces ${opp.length} Pokémon</button> <span class="mute" style="font-size:12px">garde ta Vitesse et tes SP d'attaque, essaie ta nature et les natures +Déf / +Déf. Spé</span>`}</div>` : ""}
     <div class="vm-grid">${cards.map(c => c.html).join("")}</div>`;
+  // panneau de gauche : comparer les sets du Pokémon sélectionné contre ses menaces (usage + danger, comme Partenaire idéal)
+  const thrs = partnerThreats([me], mine).slice(0, 8).map(t => ({ sp: t.sp, f: fighter(commonSet(t.sp)) })).filter(t => t.f);
+  if (thrs.length) { const cs = commonSet(me.sp), habit = { item: cs.item || "", nat: cs.nature || "Serious", spv: (cs.spv || [0, 0, 0, 0, 0, 0]).slice() };
+    PT.cmp = { c: { sp: me.sp, f: me }, threats: thrs, cond, refLabel: "Actuel", item: null, applySlot: ACT, reserve: true, extra: [{ lbl: "Habituel", pl: habit }],
+      note: `Contre ses ${thrs.length} menaces principales (usage + danger, comme dans Partenaire idéal), pas les ${opp.length} du méta.` };
+    renderAside(); }
   const og = $("#vm-opt-go"); if (og) og.onclick = () => { og.textContent = "Calcul…"; setTimeout(() => { VM.opt = vmOptimize(me, opp.map(o => ({ sp: o.sp, f: o.f })), cond); renderTab(); }, 20); };
   const oc = $("#vm-opt-copy"); if (oc) oc.onclick = () => copyBtn(oc, setPaste(me.sp, { ...me.set, nature: VM.opt.plan.nat, spv: VM.opt.plan.spv }));
   const oa = $("#vm-opt-apply"); if (oa) oa.onclick = () => { const m = curTeam.mons[ACT]; m.spv = VM.opt.plan.spv.slice(); m.nature = VM.opt.plan.nat; VM.opt = null; saveTeam(curTeam); renderActiveSlot(); renderStrip(); renderTab(); };
@@ -1887,14 +1893,14 @@ function renderPartner(el, mine) {
 // panneau de gauche : comparaison des sets du partenaire sélectionné (habituel / pour encaisser / pour 1HKO)
 function renderAside() {
   const el = $("#tm-aside"); if (!el) return; if (!PT.cmp) { el.innerHTML = ""; return; }
-  const { c, threats, cond } = PT.cmp, f = c.f, ai = atkIdxOf(f);
+  const { c, threats, cond } = PT.cmp, f = c.f, ai = atkIdxOf(f), refLabel = PT.cmp.refLabel || "Habituel", forced = "item" in PT.cmp ? PT.cmp.item : PT.item;
   const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const okIt = x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x));
-  const defItems = PT.item ? [PT.item] : [...new Set([f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null].filter(okIt))];
-  const offItems = PT.item ? [PT.item] : [...new Set([f.set.item || "", ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
-  const list = [{ lbl: "Habituel", pl: { item: f.set.item || "", nat: f.set.nature || "Serious", spv: (f.set.spv || [0, 0, 0, 0, 0, 0]).slice() } }];
-  survivePlan(f, threats, cond, defItems).slice(0, 2).forEach((pl, i) => list.push({ lbl: "🛡 " + "AB"[i], pl }));
+  const defItems = forced ? [forced] : [...new Set([f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null].filter(okIt))];
+  const offItems = forced ? [forced] : [...new Set([f.set.item || "", ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
+  const list = [{ lbl: refLabel, pl: { item: f.set.item || "", nat: f.set.nature || "Serious", spv: (f.set.spv || [0, 0, 0, 0, 0, 0]).slice() } }, ...(PT.cmp.extra || [])];
+  survivePlan(f, threats, cond, defItems, PT.cmp.reserve ? { reserve: f.set.spv || [0, 0, 0, 0, 0, 0], rest: "bulk" } : {}).slice(0, 2).forEach((pl, i) => list.push({ lbl: "🛡 " + "AB"[i], pl }));
   koPlan(f, threats, cond, offItems).slice(0, 2).forEach((pl, i) => list.push({ lbl: "⚔ " + "AB"[i], pl }));
   const seen = new Set(), sets = list.filter(x => { const k = x.pl.item + "|" + x.pl.nat + "|" + x.pl.spv.join(); if (seen.has(k)) return false; seen.add(k); return true; })
     .map(x => ({ ...x, ev: planEval(f, x.pl, threats, cond) }));
@@ -1906,14 +1912,17 @@ function renderAside() {
       if (e.surv && !r.surv) g.push("encaisse " + nm(e.t)); if (!e.surv && r.surv) l.push("n'encaisse plus " + nm(e.t));
       if (e.ko && !r.ko) g.push("1HKO " + nm(e.t)); if (!e.ko && r.ko) l.push("ne 1HKO plus " + nm(e.t));
       if (e.ms > e.os && r.ms <= r.os) g.push("dépasse " + nm(e.t)); if (e.ms <= e.os && r.ms > r.os) l.push("plus lent que " + nm(e.t)); });
-    return `<div style="font-size:12px;margin:2px 0 8px"><b>${x.lbl}</b> vs habituel : ${g.length ? `<span class="good">+ ${g.join(", ")}</span>` : `<span class="mute">rien de gagné</span>`}${l.length ? ` · <span class="bad">− ${l.join(", ")}</span>` : ""} <span class="mute">(Vit ${ref.ev[0]?.ms} → ${x.ev[0]?.ms})</span></div>`; };
-  el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>
-    <p class="hint" style="margin-top:0">Son set habituel, les 2 meilleurs pour encaisser (🛡) et les 2 meilleurs pour 1HKO (⚔), contre tes menaces. ${PT.item ? `Objet imposé : ${esc(PT.item)}.` : "Objets essayés automatiquement."}</p>
+    return `<div style="font-size:12px;margin:2px 0 8px"><b>${x.lbl}</b> vs ${refLabel.toLowerCase()} : ${g.length ? `<span class="good">+ ${g.join(", ")}</span>` : `<span class="mute">rien de gagné</span>`}${l.length ? ` · <span class="bad">− ${l.join(", ")}</span>` : ""} <span class="mute">(Vit ${ref.ev[0]?.ms} → ${x.ev[0]?.ms})</span></div>`; };
+  el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>${PT.cmp.note ? `<p class="hint" style="margin:0">${PT.cmp.note}</p>` : ""}
+    <p class="hint" style="margin-top:0">${refLabel === "Actuel" ? "Ton set actuel, le set habituel du méta," : "Son set habituel,"} les 2 meilleurs pour encaisser (🛡${PT.cmp.reserve ? ", en gardant ta Vitesse et tes SP d'attaque" : ""}) et les 2 meilleurs pour 1HKO (⚔), contre tes menaces. ${forced ? `Objet imposé : ${esc(forced)}.` : "Objets essayés automatiquement."}</p>
     ${sets.map(x => `<div style="font-size:12px"><b>${x.lbl}</b> : ${short(x.pl)} · <span class="good">🛡 ${x.ev.filter(e => e.surv).length}</span> / <span class="good">⚔ ${x.ev.filter(e => e.ko).length}</span></div>`).join("")}
     <div style="overflow:auto;margin:8px 0"><table style="font-size:12px"><thead><tr><th>Menace</th>${sets.map(x => `<th style="text-align:center;padding:4px 2px" title="${short(x.pl)}">${x.lbl === "Habituel" ? "Hab." : x.lbl}</th>`).join("")}</tr></thead>
       <tbody>${threats.map((t, i) => `<tr><td style="white-space:nowrap;max-width:90px;overflow:hidden;text-overflow:ellipsis" title="${nm(t)}">${nm(t)}</td>${sets.map(x => `<td style="text-align:center;white-space:nowrap;padding:3px 1px">${cell(x.ev[i])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
     ${sets.slice(1).map(diff).join("")}
-    <div class="row">${sets.map((x, k) => `<button class="btn ghost sm" data-asidecopy="${k}">Copier ${x.lbl}</button>`).join("")}</div></div>`;
+    <div class="row">${sets.map((x, k) => `<button class="btn ghost sm" data-asidecopy="${k}">Copier ${x.lbl}</button>`).join("")}</div>
+    ${PT.cmp.applySlot != null ? `<div class="row" style="margin-top:4px">${sets.slice(1).map((x, k) => `<button class="btn sm" data-asideapply="${k + 1}">Appliquer ${x.lbl}</button>`).join("")}</div>` : ""}</div>`;
+  $$("[data-asideapply]").forEach(b => b.onclick = () => { const x = sets[+b.dataset.asideapply], m = curTeam.mons[PT.cmp.applySlot];
+    m.item = x.pl.item; m.nature = x.pl.nat; m.spv = x.pl.spv.slice(); saveTeam(curTeam); renderActiveSlot(); renderStrip(); renderTab(); });
   $$("[data-asidecopy]").forEach(b => b.onclick = () => { const x = sets[+b.dataset.asidecopy]; copyBtn(b, setPaste(c.sp, { item: x.pl.item, ability: f.set.ability, nature: x.pl.nat, moves: f.set.moves, spv: x.pl.spv })); });
 }
 function partnerDetail(c, threats, mine, cond) {
