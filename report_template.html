@@ -1660,12 +1660,15 @@ function vmOptimize(me, threats, cond) {
   const set = me.set, spv = set.spv || [0, 0, 0, 0, 0, 0], ai = atkIdxOf(me), un = ai === 1 ? 3 : 1, cur = set.nature || "Serious";
   const nt = NATURES[cur] || [], keepUp = nt[0] && nt[0] !== 2 && nt[0] !== 4 ? nt[0] : null;  // garde le + de la nature actuelle (ex. Modest +SpA)
   const nats = [...new Set([cur, natOf(2, un), natOf(4, un), keepUp ? natOf(keepUp, nt[1] === 2 || nt[1] === 4 ? un : nt[1]) : null].filter(Boolean))];
-  const before = threats.filter(t => { const b = bestHit(t.f, me, cond).best; return !b || b.max < b.hp; }).length;
-  const plans = survivePlan(me, threats, cond, [me.item], { reserve: spv, rest: "bulk", nats });
+  const turns = VM.turns || 1, res = residualOf(me, me.item, { resid: VM.resid || "auto" });
+  const survN = f => threats.filter(t => { const b = bestHit(t.f, f, cond).best; return !b || hitsOK(f.stats[0], [b.max, b.move, b.type, b.eff], turns, res, f.item); });
+  const before = survN(me).length;
+  const plans = survivePlan(me, threats, cond, [me.item], { reserve: spv, rest: "bulk", nats, turns, res });
   plans.sort((a, b) => b.cov.length - a.cov.length || (b.nat === cur) - (a.nat === cur) || a.tot - b.tot);
-  const pl = plans[0], ev = planEval(me, pl, threats, cond), after = ev.filter(e => e.surv).length, lost = ev.filter(e => !e.surv).map(e => e.t.f.mega || SPN[e.t.sp]);
+  const pl = plans[0], fpl = fighter({ ...me.set, nature: pl.nat, spv: pl.spv }), okS = new Set(survN(fpl).map(t => t.sp));
+  const after = okS.size, lost = threats.filter(t => !okS.has(t.sp)).map(t => t.f.mega || SPN[t.sp]);
   const html = `<b>${esc(pl.nat)}</b> ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b>
-    → encaisse <b class="good">${after}</b> / ${threats.length} <span class="mute">(ton spread actuel : ${before})</span>
+    → encaisse <b class="good">${after}</b> / ${threats.length}${turns > 1 ? ` pendant ${turns} coups` : ""} <span class="mute">(ton spread actuel : ${before})</span>
     ${after > before ? `<button class="btn sm" id="vm-opt-apply" style="margin-left:6px">Appliquer à ${esc(me.name)}</button>` : `<span class="good" style="margin-left:6px">ton spread fait déjà aussi bien</span>${pl.spv.join() !== spv.join() || pl.nat !== cur ? ` <button class="btn ghost sm" id="vm-opt-apply">Appliquer quand même</button>` : ""}`}
     <button class="btn ghost sm" id="vm-opt-copy">Copier ce set</button>
     ${lost.length ? `<div class="mute" style="font-size:12px;margin-top:3px">Ne tient toujours pas : ${lost.map(esc).join(", ")}</div>` : ""}`;
@@ -1680,21 +1683,31 @@ function renderVsMeta(el, mine) {
     const ms = speedOf(me, CALC.tw), os = speedOf(o.f), faster = ms > os, tie = ms === os;
     let cls = "", key = 0;
     if (VM.mode === "off") { cls = b && b.pmin >= 100 ? "ok" : b && b.pmax >= 100 ? "k2" : ""; key = b ? b.pmax : 0; }
-    else if (VM.mode === "def") { cls = b && b.pmin >= 100 ? "k1" : b && b.pmax >= 50 ? "k2" : b ? "ok" : "ok"; key = b ? b.pmax : 0; }
+    else if (VM.mode === "def") { const nT = VM.turns || 1;
+      if (nT === 1) { cls = b && b.pmin >= 100 ? "k1" : b && b.pmax >= 50 ? "k2" : "ok"; }
+      else if (b) { const res = residualOf(me, me.item, { resid: VM.resid || "auto" }), tr = {}; let k = 0; while (k < 6 && hitsOK(me.stats[0], [b.max, b.move, b.type, b.eff], k + 1, res, me.item, tr)) k++;
+        const tr2 = {}; hitsOK(me.stats[0], [b.max, b.move, b.type, b.eff], nT, res, me.item, tr2);
+        cls = k < nT ? "k1" : tr2.left / me.stats[0] < 0.3 ? "k2" : "ok"; o.holds = k; }
+      else cls = "ok";
+      key = b ? b.pmax : 0; }
     else { cls = tie ? "k2" : (faster !== !!CALC.tr) ? "ok" : "k1"; key = os; }
     const body = VM.mode === "spd" ? `<div class="vm-mv" style="grid-template-columns:1fr auto"><span>${esc(SPN[o.sp])} : <b style="font:700 13px var(--num)">${os}</b> · toi : <b style="font:700 13px var(--num)">${ms}</b></span>
         <span class="pc" style="color:${cls === "ok" ? "#1e9e5a" : cls === "k1" ? "#d23c31" : "#c77d00"}">${tie ? "égalité" : (faster !== !!CALC.tr) ? "tu joues avant" : "il joue avant"}</span></div><div class="mute" style="font-size:11px">${esc(o.f.set.nature || "neutre")} · ${o.f.set.spv[5] || 0} SP Vit${o.f.item === "Choice Scarf" ? " · Mouchoir" : ""}</div>`
       : (list.length ? vmRows(list) : `<div class="mute" style="font-size:12px">${VM.mode === "off" ? "pas d'attaque offensive" : "aucune attaque offensive connue"}</div>`);
-    return { key, html: `<div class="vm-card ${cls}"><div class="vm-head"><img loading="lazy" src="${sprite(o.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${o.sp}">${esc(o.f.mega || SPN[o.sp])}</span><span class="vm-role">${roleOf(o.f)}</span><span class="mute" style="margin-left:auto;font:500 11px Inter">${o.note}</span></div>${body}</div>` };
+    return { key, html: `<div class="vm-card ${cls}"><div class="vm-head"><img loading="lazy" src="${sprite(o.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${o.sp}">${esc(o.f.mega || SPN[o.sp])}</span><span class="vm-role">${roleOf(o.f)}</span>${VM.mode === "def" && (VM.turns || 1) > 1 && o.holds != null ? `<span class="pt-ic ${o.holds >= (VM.turns || 1) ? "g" : "r"}" title="nombre de coups de sa meilleure attaque que tu tiens (pire roll, fin de tour comprise)">${o.holds >= 6 ? "6+" : o.holds} coup${o.holds > 1 ? "s" : ""}</span>` : ""}<span class="mute" style="margin-left:auto;font:500 11px Inter">${o.note}</span></div>${body}</div>` };
   });
   if (VM.sort === "dmg") cards.sort((a, b) => VM.mode === "off" ? a.key - b.key : b.key - a.key);
+  if (VM.sort === "imp") { const R = new Map(rankThreats([me], mine).map(r => [r.sp, r.score])); cards.forEach((c, i) => c.imp = R.get(opp[i].sp) ?? -1 + i * -1e-6); cards.sort((a, b) => b.imp - a.imp); }
   const n1 = cards.filter(c => c.html.includes("vm-card ok")).length, nk1 = cards.filter(c => c.html.includes("vm-card k1")).length;
-  const sum = VM.mode === "off" ? `Tu mets K.O. en un coup à coup sûr <b>${n1}</b> / ${cards.length}.` : VM.mode === "def" ? `<b>${nk1}</b> / ${cards.length} te mettent K.O. en un coup à coup sûr.` : `Tu joues avant <b>${n1}</b> / ${cards.length}${CALC.tr ? " (sous Distorsion)" : ""}.`;
+  const sum = VM.mode === "off" ? `Tu mets K.O. en un coup à coup sûr <b>${n1}</b> / ${cards.length}.` : VM.mode === "def" ? ((VM.turns || 1) > 1 ? `<b>${nk1}</b> / ${cards.length} te mettent K.O. avant ${VM.turns} coups (pire roll, une attaque par tour).` : `<b>${nk1}</b> / ${cards.length} te mettent K.O. en un coup à coup sûr.`) : `Tu joues avant <b>${n1}</b> / ${cards.length}${CALC.tr ? " (sous Distorsion)" : ""}.`;
   const sel = (id, lbl, k, opts) => `<label class="f">${lbl} <select id="${id}">${opts.map(([v, t]) => `<option value="${v}" ${String(CALC[k]) === String(v) ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
   el.innerHTML = `<div class="row" style="margin-bottom:6px"><b style="font:700 14px var(--px)">${esc(me.mega || me.name)} vs méta</b><span class="seg" id="vm-mode"><button data-m="off" class="${VM.mode === "off" ? "on" : ""}">⚔ Offensif</button><button data-m="def" class="${VM.mode === "def" ? "on" : ""}">🛡 Défensif</button><button data-m="spd" class="${VM.mode === "spd" ? "on" : ""}">⏱ Vitesse</button></span>
       <label class="f">Méta <select id="vm-src"><option value="data" ${VM.src === "data" ? "selected" : ""}>usage (filtres de la Recherche)</option><option value="ladder" ${VM.src === "ladder" ? "selected" : ""}>ladder in-game</option></select></label>
       <label class="f">Top <select id="vm-n">${[24, 40, 60, 80].map(n => `<option ${n === VM.n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label class="f">Tri <select id="vm-sort"><option value="usage" ${VM.sort === "usage" ? "selected" : ""}>usage</option><option value="dmg" ${VM.sort === "dmg" ? "selected" : ""}>${VM.mode === "spd" ? "vitesse" : "dégâts"}</option></select></label></div>
+      <label class="f">Tri <select id="vm-sort"><option value="usage" ${VM.sort === "usage" ? "selected" : ""}>usage</option><option value="dmg" ${VM.sort === "dmg" ? "selected" : ""}>${VM.mode === "spd" ? "vitesse" : "dégâts"}</option><option value="imp" ${VM.sort === "imp" ? "selected" : ""}>importance (danger × usage)</option></select></label>
+      ${VM.sort === "imp" ? kSel("vm-k") : ""}
+      ${VM.mode === "def" ? `<label class="f">Tenir <select id="vm-turns">${[[1, "1 coup"], [2, "2 coups"], [3, "3 coups (Perish)"], [4, "4 coups"]].map(([v, t]) => `<option value="${v}" ${v === (VM.turns || 1) ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="f" title="Restes, Champ Herbu et sable de ton équipe entre les coups">fin de tour <select id="vm-resid"><option value="auto" ${VM.resid !== "none" ? "selected" : ""}>auto</option><option value="none" ${VM.resid === "none" ? "selected" : ""}>ignorer</option></select></label>` : ""}</div>
     <details style="margin-bottom:8px"><summary class="mute">Conditions (météo, terrain, Intimidation, Coup d'Main…)</summary><div class="row" style="margin-top:6px">
       ${sel("vm-w", "Météo", "weather", [["auto", "Auto (talents)"], ["", "aucune"], ["sun", "Soleil"], ["rain", "Pluie"], ["sand", "Sable"], ["snow", "Neige"]])}
       ${sel("vm-t", "Terrain", "terrain", [["auto", "Auto (talents)"], ["", "aucun"], ["psychic", "Psychique"], ["grassy", "Herbu"], ["electric", "Électrique"], ["misty", "Brumeux"]])}
@@ -1702,14 +1715,16 @@ function renderVsMeta(el, mine) {
       ${[["spread", "Zone ×0.75"], ["helping", "Coup d'Main"], ["crit", "Critique"], ["screens", "Écran"], ["tw", "Vent Arrière (moi)"], ["tr", "Distorsion"]].map(([k, t]) => `<label class="f"><input type="checkbox" data-vmc="${k}" ${CALC[k] ? "checked" : ""}> ${t}</label>`).join("")}</div></details>
     <p class="hint" style="margin:0 0 8px">${sum} Set adverse : le plus joué (ladder in-game, sinon tournois). Barre foncée = dégât minimum, claire = maximum ; % des PV. ${VM.mode === "off" ? "Vert = 1HKO garanti, orange = 1HKO possible." : VM.mode === "def" ? "Rouge = il te 1HKO à coup sûr, orange = plus de 50%." : ""}</p>
     ${VM.mode === "def" ? `<div class="pt-sp" id="vm-opt" style="margin:0 0 8px">${VM.opt && VM.opt.key === ACT + "|" + JSON.stringify(curTeam.mons[ACT]) ? VM.opt.html
-      : `<button class="btn sm" id="vm-opt-go">🛡 Trouver le spread qui encaisse le plus de ces ${opp.length} Pokémon</button> <span class="mute" style="font-size:12px">garde ta Vitesse et tes SP d'attaque, essaie ta nature et les natures +Déf / +Déf. Spé</span>`}</div>` : ""}
+      : `<button class="btn sm" id="vm-opt-go">🛡 Trouver le spread qui encaisse le plus de ces ${opp.length} Pokémon${(VM.turns || 1) > 1 ? ` pendant ${VM.turns} coups` : ""}</button> <span class="mute" style="font-size:12px">garde ta Vitesse et tes SP d'attaque, essaie ta nature et les natures +Déf / +Déf. Spé</span>`}</div>` : ""}
     <div class="vm-grid">${cards.map(c => c.html).join("")}</div>`;
   // panneau de gauche : comparer les sets du Pokémon sélectionné contre ses menaces (usage + danger, comme Partenaire idéal)
   const thrs = partnerThreats([me], mine).slice(0, 8).map(t => ({ sp: t.sp, f: fighter(commonSet(t.sp)) })).filter(t => t.f);
   if (thrs.length) { const cs = commonSet(me.sp), habit = { item: cs.item || "", nat: cs.nature || "Serious", spv: (cs.spv || [0, 0, 0, 0, 0, 0]).slice() };
-    PT.cmp = { c: { sp: me.sp, f: me }, threats: thrs, cond, refLabel: "Actuel", item: null, applySlot: ACT, reserve: true, extra: [{ lbl: "Habituel", pl: habit }],
+    PT.cmp = { c: { sp: me.sp, f: me }, threats: thrs, cond, refLabel: "Actuel", item: null, applySlot: ACT, reserve: true, turns: VM.turns || 1, extra: [{ lbl: "Habituel", pl: habit }],
       note: `Contre ses ${thrs.length} menaces principales (usage + danger, comme dans Partenaire idéal), pas les ${opp.length} du méta.` };
     renderAside(); }
+  bindK("vm-k");
+  if ($("#vm-turns")) { $("#vm-turns").onchange = e => { VM.turns = +e.target.value; VM.opt = null; renderTab(); }; $("#vm-resid").onchange = e => { VM.resid = e.target.value; VM.opt = null; renderTab(); }; }
   const og = $("#vm-opt-go"); if (og) og.onclick = () => { og.textContent = "Calcul…"; setTimeout(() => { VM.opt = vmOptimize(me, opp.map(o => ({ sp: o.sp, f: o.f })), cond); renderTab(); }, 20); };
   const oc = $("#vm-opt-copy"); if (oc) oc.onclick = () => copyBtn(oc, setPaste(me.sp, { ...me.set, nature: VM.opt.plan.nat, spv: VM.opt.plan.spv }));
   const oa = $("#vm-opt-apply"); if (oa) oa.onclick = () => { const m = curTeam.mons[ACT]; m.spv = VM.opt.plan.spv.slice(); m.nature = VM.opt.plan.nat; VM.opt = null; saveTeam(curTeam); renderActiveSlot(); renderStrip(); renderTab(); };
@@ -1780,7 +1795,8 @@ function survivePlan(cand, threats, cond, itemsTry, opts = {}) {
         P.push(mp); Q.push(ms); }
       phys.push(P); spec.push(Q); }
     const hpOf = h => mk([h, 0, 0, 0, 0, 0]).stats[0];
-    const need = (arr, idx, H) => { for (let v = 0; v <= 32; v++) if (idx.every(k => arr[k][v] < H)) return v; return null; };
+    const fits = (dmg, H) => (opts.turns || 1) > 1 ? hitsOK(H, [dmg, "", null, 1], opts.turns, opts.res || { heal: 0, chip: 0 }, item) : dmg < H;
+    const need = (arr, idx, H) => { for (let v = 0; v <= 32; v++) if (idx.every(k => fits(arr[k][v], H))) return v; return null; };
     let keep = threats.map((_, k) => k), best = null;
     while (keep.length) {
       let cur = null;
@@ -1802,10 +1818,10 @@ function survivePlan(cand, threats, cond, itemsTry, opts = {}) {
 }
 // plan offensif : minimum de SP en Atq / Atq. Spé pour 1HKO à coup sûr chaque menace (avec sa meilleure attaque)
 // bilan complet d'un set : ce que chaque menace lui fait, ce qu'il fait à chaque menace, vitesse
-function planEval(f0, pl, threats, cond) {
+function planEval(f0, pl, threats, cond, turns = 1, res = null) {
   const f = fighter({ ...f0.set, item: pl.item, nature: pl.nat, spv: pl.spv });
   return threats.map(t => { const take = bestHit(t.f, f, cond).best, deal = bestHit(f, t.f, cond).best;
-    return { t, take, deal, surv: !take || take.max < take.hp, ko: !!deal && deal.min >= deal.hp, ms: speedOf(f, CALC.tw), os: speedOf(t.f) }; });
+    return { t, take, deal, surv: !take || (turns > 1 ? hitsOK(f.stats[0], [take.max, take.move, take.type, take.eff], turns, res || { heal: 0, chip: 0 }, pl.item) : take.max < take.hp), ko: !!deal && deal.min >= deal.hp, ms: speedOf(f, CALC.tw), os: speedOf(t.f) }; });
 }
 function koPlan(cand, threats, cond, itemsTry) {
   const set0 = cand.set, ai = atkIdxOf(cand), un = ai === 1 ? 3 : 1;
@@ -1944,10 +1960,11 @@ function renderAside() {
   const defItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"].filter(okIt))];
   const offItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
   const list = [{ lbl: refLabel, pl: { item: f.set.item || "", nat: f.set.nature || "Serious", spv: (f.set.spv || [0, 0, 0, 0, 0, 0]).slice() } }, ...(PT.cmp.extra || [])];
-  survivePlan(f, threats, cond, defItems, PT.cmp.reserve ? { reserve: f.set.spv || [0, 0, 0, 0, 0, 0], rest: "bulk" } : {}).slice(0, 2).forEach((pl, i) => list.push({ lbl: "🛡 " + "AB"[i], pl }));
+  const turns = PT.cmp.turns || 1, resF = it => residualOf(f, it, { resid: VM.resid || "auto" });
+  survivePlan(f, threats, cond, defItems, PT.cmp.reserve ? { reserve: f.set.spv || [0, 0, 0, 0, 0, 0], rest: "bulk", turns, res: resF(f.set.item) } : {}).slice(0, 2).forEach((pl, i) => list.push({ lbl: "🛡 " + "AB"[i], pl }));
   koPlan(f, threats, cond, offItems).slice(0, 2).forEach((pl, i) => list.push({ lbl: "⚔ " + "AB"[i], pl }));
   const seen = new Set(), sets = list.filter(x => { const k = x.pl.item + "|" + x.pl.nat + "|" + x.pl.spv.join(); if (seen.has(k)) return false; seen.add(k); return true; })
-    .map(x => ({ ...x, ev: planEval(f, x.pl, threats, cond) }));
+    .map(x => ({ ...x, ev: planEval(f, x.pl, threats, cond, turns, resF(x.pl.item)) }));
   const ref = sets[0], nm = t => esc(t.f.mega || SPN[t.sp]);
   const short = pl => `${esc(pl.item || "sans objet")} · ${esc(pl.nat)} · ${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}`;
   const cell = e => `<span class="pt-ic ${e.take ? takeCls(e.take.pmax, e.take.pmin) : "g"}" title="il te fait ${e.take ? e.take.pmin.toFixed(0) + "–" + e.take.pmax.toFixed(0) + "%" : "rien"}">🛡</span><span class="pt-ic ${e.deal ? dealCls(e.deal.pmax, e.deal.pmin) : "r"}" title="tu lui fais ${e.deal ? e.deal.pmin.toFixed(0) + "–" + e.deal.pmax.toFixed(0) + "%" : "rien"}">⚔</span>`;
@@ -1971,7 +1988,7 @@ function renderAside() {
       ${d ? (d.g.length || d.l.length ? `<div class="cmp-diff">${d.g.map(p => pill(p, true)).join("")}${d.l.map(p => pill(p, false)).join("")}</div>` : `<div class="mute" style="font-size:11.5px">même résultat que ${esc(refLabel.toLowerCase())}</div>`) : ""}
       <div class="cmp-acts">${PT.cmp.applySlot != null && x !== ref ? `<button class="btn sm" data-asideapply="${k}">Appliquer</button>` : ""}<button class="btn ghost sm" data-asidecopy="${k}">Copier</button></div></div>`; };
   el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>
-    <p class="hint" style="margin:0 0 8px">Contre ses <b>${N} menaces principales</b>. Vert = gagné par rapport à ${esc(refLabel.toLowerCase())}, rouge = perdu. 🛡 encaisse · ⚔ 1HKO · ⏱ plus rapide.
+    <p class="hint" style="margin:0 0 8px">Contre ses <b>${N} menaces principales</b>${turns > 1 ? `, 🛡 = tient <b>${turns} coups</b> (réglage « Tenir » de Vs méta)` : ""}. Vert = gagné par rapport à ${esc(refLabel.toLowerCase())}, rouge = perdu. 🛡 encaisse · ⚔ 1HKO · ⏱ plus rapide.
       <span class="link" id="cmp-info">ⓘ</span></p>
     <div id="cmp-more" class="hint" style="display:none;margin:-4px 0 8px">${PT.cmp.note ? PT.cmp.note + " " : ""}${refLabel === "Actuel" ? "Sets comparés : ton set actuel (réf.), le set habituel du méta," : "Sets comparés : son set habituel (réf.),"} les 2 meilleurs pour encaisser${PT.cmp.reserve ? " (Vitesse et SP d'attaque gardés)" : ""} et les 2 meilleurs pour 1HKO. Objet : ${forced ? esc(forced) + " (imposé)" : keepStone ? esc(f.set.item) + " gardé (sinon plus de Méga)" : "essayés automatiquement"}. Attaques gardées : ${f.moves.map(esc).join(", ")}.</div>
     ${sets.map(card).join("")}
