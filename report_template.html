@@ -191,6 +191,7 @@
   #tm-aside .card { position:sticky; top:76px; max-height:calc(100vh - 90px); overflow:auto; }
   .tm-right { margin:0; max-height:calc(100vh - 90px); overflow:auto; position:sticky; top:76px; }
   @media (max-width: 1000px) { .tm-main { grid-template-columns:1fr; } .tm-right { max-height:none; position:static; } .tstrip { grid-template-columns:repeat(3, 1fr); } }
+  .vm-tags { display:flex; gap:3px; margin:0 0 3px 34px; } .vm-tags .pt-ic { font-size:10.5px; padding:0 5px; }
   .vm-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(235px, 1fr)); gap:7px; }
   .vm-card { border:2px solid var(--line); border-radius:10px; padding:5px 8px 6px; background:#fff; }
   .vm-card.k1 { border-color:#e2574c; background:#fff6f5; } .vm-card.k2 { border-color:#f0a020; background:#fffaf0; } .vm-card.ok { border-color:#2fb36b; background:#f3fbf6; }
@@ -1630,6 +1631,32 @@ function renderTab() {
   return renderWeak(el, mine);
 }
 
+
+// ---------- duel 1 contre 1 : qui joue en premier (priorité, vitesse, Vent Arrière, Distorsion) et qui met K.O. l'autre
+function movePrio(att, def, mv, cond) { const m = MVI[mv]; if (!m) return 0; let p = m[4] || 0;
+  if (mv === "Grassy Glide") { const { t } = autoField(att, def, cond); if (t === "grassy" && grounded(att)) p += 1; }
+  if (att.ability === "Gale Wings" && m[0] === "Flying") p += 1; if (att.ability === "Prankster" && m[1] === "Status") p += 1; return p; }
+// meilleure attaque qui met K.O. (garanti d'abord, puis possible), la plus prioritaire en cas d'égalité
+function koMove(att, def, cond) { let best = null;
+  for (const mv of att.moves) { const d = damage(att, def, mv, cond); if (!d || d.imm) continue; const pr = movePrio(att, def, mv, cond), sure = d.min >= d.hp, can = d.max >= d.hp;
+    const sc = (sure ? 2 : can ? 1 : 0) * 100 + pr * 10 + d.pmax / 100; if (!best || sc > best.sc) best = { d, pr, sure, can, sc }; }
+  return best; }
+function duelOf(me, o, cond) {
+  const a = koMove(me, o, cond), b = koMove(o, me, cond), ms = speedOf(me, CALC.tw), os = speedOf(o, false);
+  const pa = a && a.can ? a.pr : 0, pb = b && b.can ? b.pr : 0;
+  let first = pa !== pb ? (pa > pb ? "me" : "them") : ms === os ? "tie" : ((ms > os) !== !!CALC.tr ? "me" : "them");
+  const iKO = a && a.sure, iKOp = a && a.can, theyKO = b && b.can;
+  let res, why;
+  if (iKO && (first === "me" || !theyKO)) { res = "win"; why = first === "me" ? "tu joues avant et tu le 1HKO" : "il ne te 1HKO pas, tu le 1HKO ensuite"; }
+  else if (theyKO && (first === "them" || (!iKO && first !== "me"))) { res = "lose"; why = `il joue avant${pb > 0 ? ` (priorité : ${b.d.move})` : ""} et peut te 1HKO`; }
+  else if (theyKO && first === "me") { res = "trade"; why = iKOp ? "tu joues avant mais ton 1HKO n'est pas garanti" : "tu frappes en premier, puis il peut te 1HKO"; }
+  else if (first === "tie" && iKO && theyKO) { res = "trade"; why = "égalité de vitesse : 50/50"; }
+  else { res = "none"; why = "personne n'est 1HKO"; }
+  return { res, why, first, ms, os, pa, pb, a, b };
+}
+const duelTag = du => { const sp = du.first === "me" ? `<span class="pt-ic g" title="tu joues avant (${du.ms} vs ${du.os}${du.pa ? ", priorité" : ""})">⏱ avant</span>` : du.first === "them" ? `<span class="pt-ic r" title="il joue avant (${du.os} vs ${du.ms}${du.pb ? ", priorité " + esc(du.b.d.move) : ""})">⏱ après${du.pb ? " (prio)" : ""}</span>` : `<span class="pt-ic y" title="égalité de vitesse (${du.ms})">⏱ =</span>`;
+  const r = { win: ["g", "✅ duel"], lose: ["r", "❌ duel"], trade: ["y", "⚠ échange"], none: ["", ""] }[du.res];
+  return sp + (r[1] ? `<span class="pt-ic ${r[0]}" title="${esc(du.why)}">${r[1]}</span>` : ""); };
 // ---------- Vs méta : un Pokémon de mon équipe contre les Pokémon les plus joués (comme champteams.gg)
 let VM = { j: 0, mode: "def", n: 40, src: "data", sort: "usage" };
 function metaList(n) {
@@ -1680,9 +1707,10 @@ function renderVsMeta(el, mine) {
   const cards = opp.map(o => {
     const list = VM.mode === "off" ? vmMoves(me, o.f, cond) : VM.mode === "def" ? vmMoves(o.f, me, cond) : [];
     const best = list.find(x => !x.d.imm), b = best ? best.d : null;
-    const ms = speedOf(me, CALC.tw), os = speedOf(o.f), faster = ms > os, tie = ms === os;
+    const ms = speedOf(me, CALC.tw), os = speedOf(o.f), faster = ms > os, tie = ms === os, du = duelOf(me, o.f, cond); o.du = du;
     let cls = "", key = 0;
-    if (VM.mode === "off") { cls = b && b.pmin >= 100 ? "ok" : b && b.pmax >= 100 ? "k2" : ""; key = b ? b.pmax : 0; }
+    // offensif : un 1HKO ne compte que si tu gagnes le duel (sinon il te 1HKO avant)
+    if (VM.mode === "off") { cls = du.res === "win" ? "ok" : du.res === "lose" ? "k1" : (b && b.pmax >= 100) || du.res === "trade" ? "k2" : ""; key = b ? b.pmax : 0; }
     else if (VM.mode === "def") { const nT = VM.turns || 1;
       if (nT === 1) { cls = b && b.pmin >= 100 ? "k1" : b && b.pmax >= 50 ? "k2" : "ok"; }
       else if (b) { const res = residualOf(me, me.item, { resid: VM.resid || "auto" }), tr = {}; let k = 0; while (k < 6 && hitsOK(me.stats[0], [b.max, b.move, b.type, b.eff], k + 1, res, me.item, tr)) k++;
@@ -1694,12 +1722,13 @@ function renderVsMeta(el, mine) {
     const body = VM.mode === "spd" ? `<div class="vm-mv" style="grid-template-columns:1fr auto"><span>${esc(SPN[o.sp])} : <b style="font:700 13px var(--num)">${os}</b> · toi : <b style="font:700 13px var(--num)">${ms}</b></span>
         <span class="pc" style="color:${cls === "ok" ? "#1e9e5a" : cls === "k1" ? "#d23c31" : "#c77d00"}">${tie ? "égalité" : (faster !== !!CALC.tr) ? "tu joues avant" : "il joue avant"}</span></div><div class="mute" style="font-size:11px">${esc(o.f.set.nature || "neutre")} · ${o.f.set.spv[5] || 0} SP Vit${o.f.item === "Choice Scarf" ? " · Mouchoir" : ""}</div>`
       : (list.length ? vmRows(list) : `<div class="mute" style="font-size:12px">${VM.mode === "off" ? "pas d'attaque offensive" : "aucune attaque offensive connue"}</div>`);
-    return { key, html: `<div class="vm-card ${cls}"><div class="vm-head"><img loading="lazy" src="${sprite(o.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${o.sp}">${esc(o.f.mega || SPN[o.sp])}</span><span class="vm-role">${roleOf(o.f)}</span>${VM.mode === "def" && (VM.turns || 1) > 1 && o.holds != null ? `<span class="pt-ic ${o.holds >= (VM.turns || 1) ? "g" : "r"}" title="nombre de coups de sa meilleure attaque que tu tiens (pire roll, fin de tour comprise)">${o.holds >= 6 ? "6+" : o.holds} coup${o.holds > 1 ? "s" : ""}</span>` : ""}<span class="mute" style="margin-left:auto;font:500 11px Inter">${o.note}</span></div>${body}</div>` };
+    return { key, html: `<div class="vm-card ${cls}"><div class="vm-head"><img loading="lazy" src="${sprite(o.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${o.sp}">${esc(o.f.mega || SPN[o.sp])}</span><span class="vm-role">${roleOf(o.f)}</span>${VM.mode === "def" && (VM.turns || 1) > 1 && o.holds != null ? `<span class="pt-ic ${o.holds >= (VM.turns || 1) ? "g" : "r"}" title="nombre de coups de sa meilleure attaque que tu tiens (pire roll, fin de tour comprise)">${o.holds >= 6 ? "6+" : o.holds} coup${o.holds > 1 ? "s" : ""}</span>` : ""}<span class="mute" style="margin-left:auto;font:500 11px Inter">${o.note}</span></div>${VM.mode !== "spd" ? `<div class="vm-tags">${duelTag(o.du)}</div>` : ""}${body}</div>` };
   });
   if (VM.sort === "dmg") cards.sort((a, b) => VM.mode === "off" ? a.key - b.key : b.key - a.key);
   if (VM.sort === "imp") { const R = new Map(rankThreats([me], mine).map(r => [r.sp, r.score])); cards.forEach((c, i) => c.imp = R.get(opp[i].sp) ?? -1 + i * -1e-6); cards.sort((a, b) => b.imp - a.imp); }
   const n1 = cards.filter(c => c.html.includes("vm-card ok")).length, nk1 = cards.filter(c => c.html.includes("vm-card k1")).length;
-  const sum = VM.mode === "off" ? `Tu mets K.O. en un coup à coup sûr <b>${n1}</b> / ${cards.length}.` : VM.mode === "def" ? ((VM.turns || 1) > 1 ? `<b>${nk1}</b> / ${cards.length} te mettent K.O. avant ${VM.turns} coups (pire roll, une attaque par tour).` : `<b>${nk1}</b> / ${cards.length} te mettent K.O. en un coup à coup sûr.`) : `Tu joues avant <b>${n1}</b> / ${cards.length}${CALC.tr ? " (sous Distorsion)" : ""}.`;
+  const nW = opp.filter(o => o.du && o.du.res === "win").length, nL = opp.filter(o => o.du && o.du.res === "lose").length;
+  const sum = VM.mode === "off" ? `Tu gagnes le duel contre <b>${nW}</b> / ${cards.length} et tu le perds contre <b class="bad">${nL}</b> (⏱ qui joue en premier, priorités comprises ; ✅ / ❌ / ⚠ = duel gagné / perdu / échange). Vert = duel gagné, rouge = il te 1HKO avant que ton 1HKO serve.` : VM.mode === "def" ? ((VM.turns || 1) > 1 ? `<b>${nk1}</b> / ${cards.length} te mettent K.O. avant ${VM.turns} coups (pire roll, une attaque par tour).` : `<b>${nk1}</b> / ${cards.length} te mettent K.O. en un coup à coup sûr.`) : `Tu joues avant <b>${n1}</b> / ${cards.length}${CALC.tr ? " (sous Distorsion)" : ""}.`;
   const sel = (id, lbl, k, opts) => `<label class="f">${lbl} <select id="${id}">${opts.map(([v, t]) => `<option value="${v}" ${String(CALC[k]) === String(v) ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
   el.innerHTML = `<div class="row" style="margin-bottom:6px"><b style="font:700 14px var(--px)">${esc(me.mega || me.name)} vs méta</b><span class="seg" id="vm-mode"><button data-m="off" class="${VM.mode === "off" ? "on" : ""}">⚔ Offensif</button><button data-m="def" class="${VM.mode === "def" ? "on" : ""}">🛡 Défensif</button><button data-m="spd" class="${VM.mode === "spd" ? "on" : ""}">⏱ Vitesse</button></span>
       <label class="f">Méta <select id="vm-src"><option value="data" ${VM.src === "data" ? "selected" : ""}>usage (filtres de la Recherche)</option><option value="ladder" ${VM.src === "ladder" ? "selected" : ""}>ladder in-game</option></select></label>
@@ -1713,7 +1742,7 @@ function renderVsMeta(el, mine) {
       ${sel("vm-t", "Terrain", "terrain", [["auto", "Auto (talents)"], ["", "aucun"], ["psychic", "Psychique"], ["grassy", "Herbu"], ["electric", "Électrique"], ["misty", "Brumeux"]])}
       ${sel("vm-i", "Intimidation", "intim", [["auto", "Auto"], ["", "non"], ["always", "toujours −1"]])}
       ${[["spread", "Zone ×0.75"], ["helping", "Coup d'Main"], ["crit", "Critique"], ["screens", "Écran"], ["tw", "Vent Arrière (moi)"], ["tr", "Distorsion"]].map(([k, t]) => `<label class="f"><input type="checkbox" data-vmc="${k}" ${CALC[k] ? "checked" : ""}> ${t}</label>`).join("")}</div></details>
-    <p class="hint" style="margin:0 0 8px">${sum} Set adverse : le plus joué (ladder in-game, sinon tournois). Barre foncée = dégât minimum, claire = maximum ; % des PV. ${VM.mode === "off" ? "Vert = 1HKO garanti, orange = 1HKO possible." : VM.mode === "def" ? "Rouge = il te 1HKO à coup sûr, orange = plus de 50%." : ""}</p>
+    <p class="hint" style="margin:0 0 8px">${sum} Set adverse : le plus joué (ladder in-game, sinon tournois). Barre foncée = dégât minimum, claire = maximum ; % des PV. ${VM.mode === "off" ? "" : VM.mode === "def" ? "Rouge = il te 1HKO à coup sûr, orange = plus de 50%." : ""}</p>
     ${VM.mode === "def" ? `<div class="pt-sp" id="vm-opt" style="margin:0 0 8px">${VM.opt && VM.opt.key === ACT + "|" + JSON.stringify(curTeam.mons[ACT]) ? VM.opt.html
       : `<button class="btn sm" id="vm-opt-go">🛡 Trouver le spread qui encaisse le plus de ces ${opp.length} Pokémon${(VM.turns || 1) > 1 ? ` pendant ${VM.turns} coups` : ""}</button> <span class="mute" style="font-size:12px">garde ta Vitesse et tes SP d'attaque, essaie ta nature et les natures +Déf / +Déf. Spé</span>`}</div>` : ""}
     <div class="vm-grid">${cards.map(c => c.html).join("")}</div>`;
