@@ -20,7 +20,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write   # pour publier coach.md / coach.json sur la branche « data » (lisible par l'assistant IA)
   pages: write
   id-token: write
 
@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 350
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
 
@@ -75,9 +75,39 @@ jobs:
           mkdir -p site
           python vgc_agg.py report --out site/index.html
 
+      # Données pour le coach IA : copiées sur une branche « data » (un seul commit, remplacé à chaque fois)
+      # -> https://raw.githubusercontent.com/<pseudo>/<dépôt>/data/coach.md
+      - name: Publier les données du coach
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/coach && cp site/coach.md site/coach.json /tmp/coach/
+          cd /tmp/coach
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add coach.md coach.json
+          git commit -q -m "Données coach du $(date -u +%Y-%m-%d)"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
+
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+      # Publication : GitHub ne retrouve parfois pas tout de suite l'archive du site (« No artifacts named github-pages »).
+      # On réessaie automatiquement après une pause au lieu d'échouer.
+      - id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - name: Pause avant 2e essai
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 45
+      - id: deploy2
+        if: steps.deploy1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - name: Pause avant 3e essai
+        if: steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
+        run: sleep 90
       - id: deploy
+        if: steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
         uses: actions/deploy-pages@v5
