@@ -1605,7 +1605,8 @@ function bindSlot(el, t) {
   q(".s-clear").onclick = () => { t.mons[j] = blankMon(); commit(); rerender(); renderTeamList(); };
   if (q(".s-fill")) q(".s-fill").onclick = () => { t.mons[j] = commonSet(spByKey[M().sp]); commit(); rerender(); };
   if (q(".s-copy")) q(".s-copy").onclick = e => copyBtn(e.target, setPaste(spByKey[M().sp], M()));
-  if (q(".s-fit")) q(".s-fit").onclick = () => { const r = fitSet(spByKey[M().sp], (M().moves || []).filter(Boolean), fitContext(t, j), t.mons.filter((x, k) => k !== j && x && x.item).map(x => x.item)); t.mons[j] = r.set; commit(); rerender();
+  if (q(".s-fit")) q(".s-fit").onclick = () => { const r = fitSet(spByKey[M().sp], (M().moves || []).filter(Boolean), fitContext(t, j), t.mons.filter((x, k) => k !== j && x && x.item).map(x => x.item),
+      { spe: M().spv && M().spv[5] ? M().spv[5] : null, teamSp: t.mons.filter(Boolean).map(x => spByKey[x.sp]) }); t.mons[j] = r.set; commit(); rerender();
     setTimeout(() => { const n = document.querySelector(`.slot[data-j='${j}'] .fit-note`); if (n) n.textContent = r.note; }, 50); };
   if (q(".s-item")) { const inp = q(".s-item"); inp.onfocus = () => openPicker(inp, qq => ({ rows: itemRows(spByKey[M().sp], qq), html: itemPickerHtml }), v => { M().item = v; commit(); rerender(); });
     inp.onchange = e => { if (!PK) { M().item = e.target.value.trim(); commit(); rerender(); } }; }
@@ -2120,7 +2121,7 @@ function fitContext(t, j) {
     const mv = (t.mons[k].moves || []).filter(Boolean).map(n => D.mv.indexOf(n)).filter(x => x >= 0 && (!f || (f.mv.get(x) || 0) / f.n < 0.6));
     return { sp, mv }; });
 }
-function fitSet(sp, want, ctx = [], usedItems = []) {
+function fitSet(sp, want, ctx = [], usedItems = [], opt = {}) {
   // ctx : Pokémon principaux de l'équipe [{sp, mv:[ids distinctifs]}] -> on regarde d'abord les sets joués à côté d'eux
   const ids = want.map(n => D.mv.indexOf(n)).filter(x => x >= 0), unseen = want.filter(n => D.mv.indexOf(n) < 0), pass = baseFilter();
   const tiers = [ctx.some(c => c.mv.length) ? { ctx, lbl: "full" } : null, ctx.length ? { ctx: ctx.map(c => ({ sp: c.sp, mv: [] })), lbl: "sp" } : null, { ctx: [], lbl: "" }].filter(Boolean);
@@ -2158,7 +2159,20 @@ function fitSet(sp, want, ctx = [], usedItems = []) {
   const styleTxt = isPerish() ? " Style Perish : objets offensifs / Graines exclus, Protect privilégié, spread tank." : isTank() ? " Style Tanky : pas d'objet Choix / Ceinture Force, Protect privilégié, spread tank." : "";
   const note0 = n ? `Basé sur ${n} set${n > 1 ? "s" : ""} complet${n > 1 ? "s" : ""}${ctxTxt}${dropped.length ? ` (aucun set avec ${dropped.join(" + ")} en plus : contrainte relâchée)` : ""}. SP : ${spr ? "spread du ladder in-game" : tanky ? "spread tank par défaut, à affiner avec « Trouver le spread » dans Vs méta" : "spread type"}.`
     : `Aucun set connu avec ces attaques : objet / talent / nature du set courant, SP ${spr ? "du ladder" : "type"}.`;
-  const note = note0 + styleTxt;
+  let note = note0 + styleTxt;
+  // style Tanky / Perish : spread recalculé pour tenir N coups face au méta (objet, nature, talents, terrain/météo pris en compte)
+  if (isTank() && !opt.noOpt) { try {
+    const me = fighter(set); const turns = VM.turns > 1 ? VM.turns : 3, mySp = new Set([sp, ...(opt.teamSp || [])]);
+    const thr = metaList(20).filter(x => !mySp.has(x.sp)).map(x => ({ sp: x.sp, f: fighter(commonSet(x.sp)) })).filter(x => x.f);
+    const spe = opt.spe != null ? opt.spe : 0, res = residualOf(me, set.item, { resid: "auto" });
+    const plans = survivePlan(me, thr, { ...CALC, crit: false }, [set.item], { reserve: [0, 0, 0, 0, 0, spe], rest: "bulk", turns, res });
+    const okN = pl => { const f = fighter({ ...set, nature: pl.nat, spv: pl.spv }); return thr.filter(t => { const b = bestHit(t.f, f, { ...CALC, crit: false }).best; return !b || hitsOK(f.stats[0], [b.max, b.move, b.type, b.eff], turns, res, set.item); }).length; };
+    const sensible = nat => { const nt = NATURES[nat] || []; return !nt[1] || nt[1] !== atkIdxOf(me) || ph + spc === 0; };  // pas de − sur la stat d'attaque utilisée
+    const cand = plans.filter(pl => sensible(pl.nat)).map(pl => ({ pl, n: okN(pl) })).sort((a, b) => b.n - a.n || a.pl.tot - b.pl.tot)[0];
+    const before = okN({ nat: set.nature, spv: set.spv });
+    if (cand && cand.n >= before) { set.spv = cand.pl.spv; set.nature = cand.pl.nat;
+      note += ` SP recalculés : tient ${turns} coups de ${cand.n}/${thr.length} Pokémon du top méta (au lieu de ${before})${spe ? `, Vitesse gardée à ${spe}` : ""}.`; }
+  } catch (e) { console.warn(e); } }
   // ce que jouent les autres à côté du principal et qui manque à ton set (ex. U-turn / Protect avec Gengar Perish)
   let miss = "";
   if (ctx.length) { const all = collect([], ctx.map(c => ({ sp: c.sp, mv: [] }))), inF = all.filter(h => h[1]), base2 = inF.length >= 10 ? inF : all;
