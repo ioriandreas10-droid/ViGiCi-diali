@@ -1704,6 +1704,8 @@ function renderVsMeta(el, mine) {
 // ---------- Partenaire idéal : quel Pokémon couvre les menaces de mon (mes) Pokémon principal(aux) ?
 let PT = { team: null, mains: [0], thr: null, extra: [], removed: [], n: 6, wUse: 40, cand: null, slot: null };
 // objets de Champions : liste Silph + objets vus dans les équipes + nouveautés M-D (au cas où la liste Silph n'est pas encore à jour)
+// capacité de statut : catégorie Status, ou absente des données d'attaques (ex. Perish Song n'est pas dans la liste Silph)
+const isStatusMv = m => !!m && (!MVI[m] || MVI[m][1] === "Status" || !MVI[m][2]);
 const ITEMSET = new Set([...(D.items || []).map(x => x[0]), ...D.it, "Assault Vest", "Choice Band", "Choice Specs", "Weakness Policy", "Adrenaline Orb", "Flame Orb", "Toxic Orb", "Mirror Herb"].filter(Boolean));
 const natOf = (up, down) => Object.keys(NATURES).find(n => NATURES[n][0] === up && NATURES[n][1] === down);
 const atkIdxOf = f => { const dm = f.moves.map(x => MVI[x]).filter(m => m && m[1] !== "Status" && m[2]);
@@ -1899,7 +1901,7 @@ function renderAside() {
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const okIt = x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x));
   // une Méga garde sa pierre ; pas de Veste de Combat / objet Choix avec des capacités de statut (Perish Song, Protect…)
-  const keepStone = isMegaStone(f.set.item), status = f.moves.some(m => (MVI[m] || [])[1] === "Status");
+  const keepStone = isMegaStone(f.set.item), status = f.moves.some(m => isStatusMv(m));
   const defItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"].filter(okIt))];
   const offItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
   const list = [{ lbl: refLabel, pl: { item: f.set.item || "", nat: f.set.nature || "Serious", spv: (f.set.spv || [0, 0, 0, 0, 0, 0]).slice() } }, ...(PT.cmp.extra || [])];
@@ -1932,13 +1934,13 @@ function partnerDetail(c, threats, mine, cond) {
   const f = c.f, ai = atkIdxOf(f), goal = PT.goal || "def"; PT.cmp = { c, threats, cond };
   const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
-  const status0 = f.moves.some(m => (MVI[m] || [])[1] === "Status"), stone0 = isMegaStone(f.set.item);
+  const status0 = f.moves.some(m => isStatusMv(m)), stone0 = isMegaStone(f.set.item);
   const auto = stone0 ? [f.set.item] : goal === "def" ? [f.set.item || "", status0 ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"]
     : [f.set.item || "", status0 ? null : ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", "Expert Belt", typeItem];
   const items = PT.item ? [PT.item] : [...new Set(auto.filter(x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x))))];
   const seen = new Set(), plans = (goal === "def" ? survivePlan(f, threats, cond, items) : koPlan(f, threats, cond, items))
     .filter(pl => { const k = pl.item + "|" + pl.cov.join(",") + "|" + pl.tot; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, PT.item ? 3 : 4); PT.plans = plans;
-  const hasStatus = f.moves.some(m => (MVI[m] || [])[1] === "Status");
+  const hasStatus = f.moves.some(m => isStatusMv(m));
   const itemOpts = [...new Set([f.set.item, "Assault Vest", "Choice Band", "Choice Specs", "Choice Scarf", "Life Orb", "Expert Belt", "Focus Sash", "Sitrus Berry", "Eviolite", typeItem].filter(x => x && ITEMSET.has(x)))]
     .concat([...ITEMSET].sort()).filter((x, i, a) => a.indexOf(x) === i);
   const rows = threats.map((t, k) => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best, ms = speedOf(f), os = speedOf(t.f);
@@ -1955,7 +1957,7 @@ function partnerDetail(c, threats, mine, cond) {
       <span class="seg" id="pt-goal"><button data-g="def" class="${goal === "def" ? "on" : ""}">🛡 Encaisser</button><button data-g="off" class="${goal === "off" ? "on" : ""}">⚔ 1HKO</button></span>
       <label class="f">Objet <select id="pt-item"><option value="">Auto (essayer les plus utiles)</option>${itemOpts.map(x => `<option ${x === PT.item ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label></div>
     <p class="hint">${goal === "def" ? `Le minimum de Stat Points en PV / Déf / Déf. Spé pour survivre au <b>pire roll</b> de toutes les attaques de chaque menace (sans critique, conditions de l'onglet Calc). Le reste va dans ${SP_LBL[ai]} puis Vitesse.`
-      : `Le minimum de Stat Points en ${SP_LBL[ai]} pour <b>1HKO à coup sûr</b> (même au plus petit roll) chaque menace avec ta meilleure attaque. Le reste va en Vitesse puis en PV.`} Une menace hors de portée est indiquée.${(PT.item === "Assault Vest" || items.includes("Assault Vest")) && hasStatus ? ` <span class="warn">Veste de Combat : remplace ${f.moves.filter(m => (MVI[m] || [])[1] === "Status").map(esc).join(", ")} par une attaque (pas de capacité de statut avec la Veste).</span>` : ""}</p>
+      : `Le minimum de Stat Points en ${SP_LBL[ai]} pour <b>1HKO à coup sûr</b> (même au plus petit roll) chaque menace avec ta meilleure attaque. Le reste va en Vitesse puis en PV.`} Une menace hors de portée est indiquée.${(PT.item === "Assault Vest" || items.includes("Assault Vest")) && hasStatus ? ` <span class="warn">Veste de Combat : remplace ${f.moves.filter(m => isStatusMv(m)).map(esc).join(", ")} par une attaque (pas de capacité de statut avec la Veste).</span>` : ""}</p>
     ${plans.map((pl, k) => { const E = planEval(f, pl, threats, cond), nS = E.filter(e => e.surv).length, nK = E.filter(e => e.ko).length;
       return `<div class="pt-sp ${k === 0 && pl.cov.length ? "best" : ""}"><div class="row" style="justify-content:space-between"><span><b>${esc(pl.item || "sans objet")}</b> · ${esc(f.set.ability || f.ability)} · ${esc(pl.nat)} ${natLbl(pl.nat)} · <b style="font:700 13px var(--num)">${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b></span>
         <span style="font-size:12.5px"><span class="pt-ic g" style="width:auto;padding:1px 6px">🛡 encaisse ${nS}/${E.length}</span> <span class="pt-ic ${nK ? "g" : "r"}" style="width:auto;padding:1px 6px">⚔ 1HKO ${nK}/${E.length}</span></span></div>
@@ -2029,14 +2031,22 @@ let GOALS = {};  // par équipe + emplacement : { ko:[sp], tank:[sp], fast:[sp],
 const goalKey = () => curTeam.id + "|" + ACT;
 function goalsOf() { return GOALS[goalKey()] ||= { ko: [], tank: [], fast: [], item: "cur", nature: "auto", rest: "bulk", tw: false }; }
 function solveGoals(me, G, cond) {
-  const set0 = me.set, sp0 = spByKey[set0.sp], status = me.moves.some(m => (MVI[m] || [])[1] === "Status"), stone = isMegaStone(set0.item);
+  const set0 = me.set, sp0 = spByKey[set0.sp], status = me.moves.some(m => isStatusMv(m)), stone = isMegaStone(set0.item);
   const tf = sp => fighter(commonSet(sp));
   const KO = G.ko.map(sp => ({ sp, f: tf(sp) })).filter(x => x.f), TK = G.tank.map(sp => ({ sp, f: tf(sp) })).filter(x => x.f), FS = G.fast.map(sp => ({ sp, f: tf(sp) })).filter(x => x.f);
   const stab = me.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && me.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const items = G.item === "cur" ? [set0.item || ""] : G.item !== "auto" ? [G.item]
     : stone ? [set0.item] : [...new Set([set0.item || "", "Sitrus Berry", "Leftovers", "Life Orb", "Expert Belt", typeItem, status ? null : "Choice Band", status ? null : "Choice Specs", status ? null : "Assault Vest", me.nfe ? "Eviolite" : null].filter(x => x != null && (x === "" || x === set0.item || ITEMSET.has(x))))];
-  const nats = G.nature !== "auto" ? [G.nature] : Object.keys(NATURES).filter(n => NATURES[n].length || n === "Serious");
+  // natures « sensées » : jamais de + sur une stat d'attaque inutilisée (ex. +Atq sur un Gengar spécial),
+  // et le − de préférence sur cette stat inutilisée
+  const cats = me.moves.map(m => (MVI[m] || [])[1]), usesPhys = cats.includes("Physical"), usesSpec = cats.includes("Special");
+  const unused = usesPhys && !usesSpec ? 3 : usesSpec && !usesPhys ? 1 : null;
+  const sensible = n => { const [up, down] = NATURES[n]; if (!up) return true;
+    if ((up === 1 && !usesPhys) || (up === 3 && !usesSpec)) return false;
+    if (unused != null) return down === unused;
+    return !(down === 5 && (FS.length || G.rest === "spe")) && !((down === 2 || down === 4) && TK.length); };
+  const nats = G.nature !== "auto" ? [G.nature] : Object.keys(NATURES).filter(n => (NATURES[n].length && sensible(n)) || n === "Serious");
   const cache = new Map(), mk = (item, nat, spv) => fighter({ ...set0, item, nature: nat, spv });
   // dégâts max reçus d'une menace selon la stat défensive (cache par valeur de stat)
   const takeMax = (t, item, nat, k, v) => { const f = mk(item, nat, k === 2 ? [0, 0, v, 0, 0, 0] : [0, 0, 0, 0, v, 0]), key = `T|${t.sp}|${item}|${k}|${f.stats[k]}`;
@@ -2094,7 +2104,7 @@ function renderGoals(el, mine) {
   const me = fighterSafe(curTeam.mons[ACT]) || mine[0], G = goalsOf(), cond = { ...CALC, crit: false };
   const chips = (k, lbl, hint) => `<div style="margin:6px 0"><b>${lbl}</b> <span class="mute" style="font-size:12px">${hint}</span><div>${G[k].map(sp => `<span class="pt-thr"><img src="${sprite(sp)}" onerror="this.style.visibility='hidden'">${esc(SPN[sp])}<button data-grm="${k}|${sp}">×</button></span>`).join("")}
     <input class="g-add" data-k="${k}" placeholder="+ Pokémon…" style="width:150px"></div></div>`;
-  const status = me.moves.some(m => (MVI[m] || [])[1] === "Status"), cur = curTeam.mons[ACT];
+  const status = me.moves.some(m => isStatusMv(m)), cur = curTeam.mons[ACT];
   el.innerHTML = `<div class="row" style="margin-bottom:4px"><b style="font:700 14px var(--px)">🎯 Objectifs pour ${esc(me.mega || me.name)}</b>
       <span class="mute" style="font-size:12px">attaques gardées : ${me.moves.map(esc).join(", ") || "aucune"}</span></div>
     <p class="hint" style="margin-top:0">Dis ce que tu veux : l'outil cherche la nature, l'objet et le plus petit spread qui remplit tout (sets adverses = les plus joués, pire roll, sans critique, conditions de l'onglet Calc).</p>
