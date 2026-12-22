@@ -165,7 +165,8 @@
   /* calc */
   .pt-thr { display:inline-flex; align-items:center; gap:3px; border:1.5px solid var(--line); border-radius:9px; padding:1px 6px 1px 1px; margin:2px; background:#fff; font-size:12px; }
   .pt-thr img { width:28px; height:28px; } .pt-thr button { border:0; background:none; cursor:pointer; color:var(--mute); font-size:13px; padding:0 2px; }
-  .pt-ic { display:inline-block; width:22px; text-align:center; font:700 12px Inter, sans-serif; border-radius:5px; margin:1px; padding:1px 0; }
+  .pt-ic { display:inline-block; min-width:22px; text-align:center; font:700 12px Inter, sans-serif; border-radius:5px; margin:1px; padding:1px 3px; white-space:nowrap; }
+  .pt-ic small { font:600 10px var(--num); margin-left:2px; } .pt-ic.y { background:#fff6c7; color:#8a6d00; }
   .pt-ic.g { background:#dff5e8; color:#1e8a4f; } .pt-ic.o { background:#fff0d6; color:#b86e00; } .pt-ic.r { background:#fde2df; color:#c2382d; }
   .pt-sp { border:2px solid var(--line); border-radius:10px; padding:8px 10px; margin:6px 0; background:#fbfdff; }
   .pt-sp.best { border-color:#2fb36b; background:#f3fbf6; }
@@ -1869,7 +1870,10 @@ function ptAddSlot() { const ok = j => j >= 0 && j < curTeam.mons.length && !PT.
   const empty = curTeam.mons.findIndex((m, j) => ok(j) && !(m && m.sp)); if (empty >= 0) return empty;
   for (let j = curTeam.mons.length - 1; j >= 0; j--) if (ok(j)) return j; return 0; }
 const ptTh = (k, label, tip = "") => { const on = PT.sort && PT.sort.k === k; return `<th class="${k === "name" ? "" : "num"}" style="cursor:pointer" data-sk="${k}" title="${tip ? tip + " · " : ""}clic pour trier">${label}${on ? (PT.sort.dir < 0 ? " ↓" : " ↑") : ""}</th>`; };
-const ptIcon = c => `<span class="pt-ic ${c.take < 100 ? "g" : c.takeMin < 100 ? "o" : "r"}" title="il te fait ${c.takeMin.toFixed(0)}–${c.take.toFixed(0)}%">🛡</span><span class="pt-ic ${c.dealMin >= 100 ? "g" : c.deal >= 50 ? "o" : "r"}" title="tu lui fais ${c.dealMin.toFixed(0)}–${c.deal.toFixed(0)}%">⚔</span>`;
+// 🛡 : vert < 50 % reçus, jaune 50–75 %, orange 75–99 %, rouge = 1HKO possible ; ⚔ : vert 1HKO garanti, jaune 1HKO possible, orange ≥ 50 %, rouge < 50 %
+const takeCls = (mx, mn) => mx >= 100 ? "r" : mx >= 75 ? "o" : mx >= 50 ? "y" : "g";
+const dealCls = (mx, mn) => mn >= 100 ? "g" : mx >= 100 ? "y" : mx >= 50 ? "o" : "r";
+const ptIcon = c => `<span class="pt-ic ${takeCls(c.take, c.takeMin)}" title="il te fait ${c.takeMin.toFixed(0)}–${c.take.toFixed(0)}%">🛡<small>${Math.round(c.take)}</small></span><span class="pt-ic ${dealCls(c.deal, c.dealMin)}" title="tu lui fais ${c.dealMin.toFixed(0)}–${c.deal.toFixed(0)}%">⚔<small>${Math.round(c.deal)}</small></span>`;
 function renderPartner(el, mine) {
   if (PT.team !== curTeam.id) PT = { ...PT, team: curTeam.id, mains: [0], extra: [], removed: [], cand: null, test: null, slot: null };
   PT.mains = PT.mains.filter(j => j < mine.length); if (!PT.mains.length) PT.mains = [0];
@@ -1894,7 +1898,7 @@ function renderPartner(el, mine) {
       <label class="f">Afficher <select id="pt-lim">${[12, 25, 50, 100].map(n => `<option ${n === (PT.lim || 25) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="f"><input type="checkbox" id="pt-mega" ${PT.noMega ? "checked" : ""}> masquer les versions Méga</label>
       <label class="f" title="Où le bouton + met le Pokémon choisi">+ ajoute en <select id="pt-addslot">${curTeam.mons.map((m, j) => [j, m && m.sp && spByKey[m.sp] != null ? SPN[spByKey[m.sp]] : "vide"]).filter(([j]) => !PT.mains.includes(j)).map(([j, n]) => `<option value="${j}" ${j === ptAddSlot() ? "selected" : ""}>${j + 1}. ${esc(n)}</option>`).join("")}</select></label></div>
-    <p class="hint" style="margin:0 0 6px">Tri : ${PT.sort ? "par colonne (clique sur un en-tête ; sur une menace : 1er clic = encaisse le mieux, 2e = la frappe le plus fort, 3e = annuler)" : PT_RANK[PT.rank || "bal"][1] + " — ou clique sur un en-tête de colonne"}. 🛡 vert = il encaisse (pas de 1HKO), ⚔ vert = il 1HKO. Survole pour les %. Chaque Pokémon qui a une Méga apparaît deux fois : avec sa pierre (<span class="tag mega">Méga</span>) et avec son meilleur autre objet.</p>
+    <p class="hint" style="margin:0 0 6px">Tri : ${PT.sort ? "par colonne (clique sur un en-tête ; sur une menace : 1er clic = encaisse le mieux, 2e = la frappe le plus fort, 3e = annuler)" : PT_RANK[PT.rank || "bal"][1] + " — ou clique sur un en-tête de colonne"}. 🛡 dégâts reçus : <span class="pt-ic g">vert &lt; 50 %</span><span class="pt-ic y">50–75</span><span class="pt-ic o">75–99</span><span class="pt-ic r">1HKO possible</span> · ⚔ dégâts infligés : <span class="pt-ic g">1HKO sûr</span><span class="pt-ic y">1HKO possible</span><span class="pt-ic o">≥ 50 %</span><span class="pt-ic r">&lt; 50 %</span>. Le chiffre = % max. Chaque Pokémon qui a une Méga apparaît deux fois : avec sa pierre (<span class="tag mega">Méga</span>) et avec son meilleur autre objet.</p>
     <div style="overflow:auto"><table class="pt-tbl"><thead><tr><th></th>${ptTh("name", "Pokémon")}${threats.map((t, i) => { const k = PT.sort && PT.sort.k.startsWith("t" + i) && /^t\d+[do]$/.test(PT.sort.k) && PT.sort.k.slice(1, -1) === String(i) ? PT.sort.k.slice(-1) : null;
       return `<th style="text-align:center;font-size:10px;cursor:pointer" data-sk="t${i}" title="Clic : trier par ce qui encaisse le mieux ${esc(SPN[t.sp])} (🛡), re-clic : par ce qui le frappe le plus fort (⚔)">${spr(t.sp)}<div>${esc(SPN[t.sp])}${k === "d" ? " 🛡↓" : k === "o" ? " ⚔↓" : ""}</div></th>`; }).join("")}${ptTh("nS", "🛡", "nombre de menaces encaissées")}${ptTh("nK", "⚔", "nombre de menaces mises K.O. en un coup")}${ptTh("wr", "WR avec " + esc(mains[0].name), "win rate des équipes qui jouent " + esc(mains.map(m => m.name).join(" + ")) + " avec ce Pokémon (au moins 20 parties)")}${ptTh("score", "Score")}</tr></thead>
     <tbody>${shown.filter(c => !(PT.noMega && c.mega)).map(c => `<tr class="click ${c.key === PT.cand ? "sel" : ""}" data-cand="${c.key}"><td><button class="addbtn" data-ptadd="${c.key}" title="Mettre ${esc(SPN[c.sp])} dans l'équipe (emplacement choisi au-dessus) avec ce set">+</button></td><td>${mon(c.sp)}${c.mega ? `<span class="tag mega" title="${esc(c.f.item)}">Méga</span>${c.clash ? `<span class="tag" title="${esc(mains.find(m => m.mega).mega)} prend déjà la Méga : une seule par combat">⚠ 2 Mégas</span>` : ""}` : ""}${c.manual ? `<span class="tag">testé</span>` : ""}</td>${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}<td class="num"><b>${c.nS}</b>/${c.cells.length}</td><td class="num"><b>${c.nK}</b>/${c.cells.length}</td>
@@ -1946,7 +1950,7 @@ function renderAside() {
     .map(x => ({ ...x, ev: planEval(f, x.pl, threats, cond) }));
   const ref = sets[0], nm = t => esc(t.f.mega || SPN[t.sp]);
   const short = pl => `${esc(pl.item || "sans objet")} · ${esc(pl.nat)} · ${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}`;
-  const cell = e => `<span class="pt-ic ${e.surv ? "g" : "r"}" title="il te fait ${e.take ? e.take.pmin.toFixed(0) + "–" + e.take.pmax.toFixed(0) + "%" : "rien"}">🛡</span><span class="pt-ic ${e.ko ? "g" : e.deal && e.deal.pmax >= 50 ? "o" : "r"}" title="tu lui fais ${e.deal ? e.deal.pmin.toFixed(0) + "–" + e.deal.pmax.toFixed(0) + "%" : "rien"}">⚔</span>`;
+  const cell = e => `<span class="pt-ic ${e.take ? takeCls(e.take.pmax, e.take.pmin) : "g"}" title="il te fait ${e.take ? e.take.pmin.toFixed(0) + "–" + e.take.pmax.toFixed(0) + "%" : "rien"}">🛡</span><span class="pt-ic ${e.deal ? dealCls(e.deal.pmax, e.deal.pmin) : "r"}" title="tu lui fais ${e.deal ? e.deal.pmin.toFixed(0) + "–" + e.deal.pmax.toFixed(0) + "%" : "rien"}">⚔</span>`;
   // gains / pertes par rapport à la référence, sous forme de petites pastilles avec sprite
   const delta = x => { const g = [], l = [];
     x.ev.forEach((e, i) => { const r = ref.ev[i];
@@ -2110,7 +2114,22 @@ function hitsOK(H, r, n, res, item, trace) {
 }
 
 // ---------- 🧩 Complémentaire : le Pokémon qui comble les faiblesses de l'équipe, avec un rôle imposé (ex. Fake Out + Protect, tanky)
-let CP = { team: null, req: ["Fake Out", "Protect"], extra: [], removed: [], n: 8, lim: 25, sort: "score", tank: 0 };
+const CP_ROLES = {
+  weather: { lbl: "☀ Pose une météo", abil: { sun: ["Drought", "Orichalcum Pulse"], rain: ["Drizzle"], sand: ["Sand Stream"], snow: ["Snow Warning"] } },
+  terrain: { lbl: "🌱 Pose un terrain", abil: { grassy: ["Grassy Surge"], psychic: ["Psychic Surge"], electric: ["Electric Surge", "Hadron Engine"], misty: ["Misty Surge"] } },
+  intim: { lbl: "Intimidation", abil: { any: ["Intimidate"] } },
+  redirect: { lbl: "Redirection", moves: ["Follow Me", "Rage Powder"] },
+  speed: { lbl: "Contrôle de vitesse", moves: ["Tailwind", "Trick Room", "Icy Wind", "Electroweb", "Thunder Wave"] },
+  pivot: { lbl: "Pivot", moves: ["U-turn", "Parting Shot", "Volt Switch", "Flip Turn", "Teleport"] },
+};
+function abilShare(sp, ab) { const f = FULL[sp], i = D.ab.indexOf(ab), g = ingBySp[sp];
+  const a = f && i >= 0 && f.n >= 5 ? (f.ab.get(i) || 0) / f.n : 0, b = g ? ((g.ab.find(x => x[0] === ab) || [])[1] || 0) / 100 : 0; return Math.max(a, b); }
+// un rôle est rempli si au moins 8 % de ses sets ont le talent (ou une des attaques) ; renvoie le talent à utiliser
+function roleOk(sp, key, sub) { const R = CP_ROLES[key];
+  if (R.abil) { const list = sub && R.abil[sub] ? R.abil[sub] : Object.values(R.abil).flat(); const best = list.map(a => [a, abilShare(sp, a)]).sort((x, y) => y[1] - x[1])[0];
+    return best && best[1] >= 0.08 ? { ab: best[0], p: best[1] } : null; }
+  const best = R.moves.map(m => [m, moveShare(sp, m)]).sort((x, y) => y[1] - x[1])[0]; return best && best[1] >= 0.08 ? { mv: best[0], p: best[1] } : null; }
+let CP = { team: null, req: ["Fake Out", "Protect"], roles: [], sub: { weather: "", terrain: "" }, extra: [], removed: [], n: 8, lim: 25, sort: "score", tank: 0 };
 const teamTypeWeak = mine => TYPES.map(t => { const e = mine.map(f => ABIL_IMMUNE[f.ability] === t ? 0 : eff(t, f.types));
   return { t, weak: e.filter(v => v > 1).length, res: e.filter(v => v < 1).length }; }).filter(x => x.weak >= 2 && x.weak > x.res).sort((a, b) => b.weak - a.weak || a.res - b.res);
 // part des sets d'un Pokémon qui jouent une attaque (sets complets des données, sinon ladder in-game)
@@ -2137,7 +2156,9 @@ function renderCompl(el, mine0) {
   const pool = [...new Set([...metaList(90).map(x => x.sp), ...ING.slice(0, 90).map(m => m.s)])].filter(sp => !mySp.has(sp));
   const cands = pool.map(sp => {
     const share = CP.req.map(mv => moveShare(sp, mv)); if (share.some(v => v < 0.08)) return null;
-    const st = megaUsed ? noMegaSet(sp) : commonSet(sp), mv = st.moves.slice();
+    const roles = CP.roles.map(k => roleOk(sp, k, CP.sub[k])); if (roles.some(r => !r)) return null;
+    const st = { ...(megaUsed ? noMegaSet(sp) : commonSet(sp)) }, mv = st.moves.slice();
+    roles.forEach(r => { if (r.ab) st.ability = r.ab; if (r.mv && !mv.includes(r.mv) && !CP.req.includes(r.mv)) { const j = mv.map((x, i) => [x, i]).filter(([x]) => !CP.req.includes(x)).pop()?.[1]; if (j != null) mv[j] = r.mv; } });
     CP.req.forEach(r => { if (!mv.includes(r)) { const k = mv.findIndex(x => !x || !CP.req.includes(x) && isStatusMv(x)) ; const j = k >= 0 ? k : mv.map((x, i) => [x, i]).filter(([x]) => !CP.req.includes(x)).pop()?.[1]; if (j != null) mv[j] = r; } });
     const f = fighter({ ...st, moves: mv }); if (!f) return null;
     const cells = threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
@@ -2147,10 +2168,12 @@ function renderCompl(el, mine0) {
     const cover = weakT.filter(w => (ABIL_IMMUNE[f.ability] === w.t ? 0 : eff(w.t, f.types)) < 1);
     const pr = pair.get(sp) || [0, 0, 0], adj = (pr[1] + 5) / (pr[1] + pr[2] + 10);
     const score = .4 * checks / Math.max(1, cells.length) + .2 * cover.length / Math.max(1, weakT.length) + .25 * tank + .15 * Math.max(0, Math.min(1, (adj - .4) / .2));
-    return { sp, f, cells, checks, nS, tank, cover, pr, adj, share, score }; }).filter(Boolean)
+    return { sp, f, cells, checks, nS, tank, cover, pr, adj, share, roles, score }; }).filter(Boolean)
     .filter(c => c.nS >= Math.ceil(CP.tank * c.cells.length));
-  const key = { score: c => c.score, checks: c => c.checks + c.score / 10, tank: c => c.tank, cover: c => c.cover.length + c.score / 10, wr: c => c.pr[0] >= 20 ? c.adj : -1 }[CP.sort];
-  cands.sort((a, b) => key(b) - key(a));
+  const tm = String(CP.sort).match(/^t(\d+)([do])$/);
+  const key = tm ? (c => { const x = c.cells[+tm[1]] || {}; return tm[2] === "d" ? -x.take : x.dealMin; })
+    : { score: c => c.score, checks: c => c.checks + c.score / 10, tank: c => c.tank, cover: c => c.cover.length + c.score / 10, wr: c => c.pr[0] >= 20 ? c.adj : -1 }[CP.sort];
+  if (CP.sort === "name") cands.sort((a, b) => SPN[a.sp].localeCompare(SPN[b.sp])); else cands.sort((a, b) => key(b) - key(a) || b.score - a.score);
   const th = (k, lbl, tip) => `<th class="num" style="cursor:pointer" data-csort="${k}" title="${tip} · clic pour trier">${lbl}${CP.sort === k ? " ↓" : ""}</th>`;
   const slotName = j => { const m = curTeam.mons[j]; return m && m.sp && spByKey[m.sp] != null ? SPN[spByKey[m.sp]] : "vide"; };
   el.innerHTML = `<div class="row" style="margin-bottom:4px"><b style="font:700 14px var(--px)">🧩 Compléter : ${mine.map(f => esc(f.mega || f.name)).join(" · ")}</b>
@@ -2163,20 +2186,25 @@ function renderCompl(el, mine0) {
     <div>${threats.map(t => `<span class="pt-thr" title="${t.manual ? "ajoutée à la main" : `met ${t.hurt} membre(s) à plus de 60 %, en 1HKO ${t.ko}${t.wr ? ` · ton WR ${t.wr.wr.toFixed(0)}% (${t.wr.g})` : ""}`}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'">${esc(t.f.mega || SPN[t.sp])}<span class="mute" style="font-size:11px">${t.manual ? "ajoutée" : `${t.ko ? "1HKO " + t.ko : "frappe " + t.hurt} · usage ${t.usePct.toFixed(0)}%`}</span><button data-crm="${t.sp}">×</button></span>`).join("")}
       <input id="cp-add" placeholder="+ menace…" style="width:130px"></div>
     <div class="row" style="margin:10px 0 4px"><b>Rôle demandé</b> ${CP.req.map(m => `<span class="chip mvc" style="background:${mvColor(m)};color:#fff">${esc(m)}<button data-creq="${esc(m)}">×</button></span>`).join("")}
-      <input id="cp-req" placeholder="+ attaque obligatoire…" style="width:170px">
+      <input id="cp-req" placeholder="+ attaque obligatoire…" style="width:170px"></div>
+    <div class="row" style="margin:2px 0 4px"><span class="mute" style="font-size:12px">Rôles :</span>${Object.entries(CP_ROLES).map(([k, R]) => `<button class="btn ${CP.roles.includes(k) ? "" : "ghost"} sm" data-crole="${k}">${R.lbl}</button>${k === "weather" && CP.roles.includes(k) ? `<select data-csub="weather"><option value="">n'importe laquelle</option>${[["sun", "Soleil"], ["rain", "Pluie"], ["sand", "Sable"], ["snow", "Neige"]].map(([v, t]) => `<option value="${v}" ${CP.sub.weather === v ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}${k === "terrain" && CP.roles.includes(k) ? `<select data-csub="terrain"><option value="">n'importe lequel</option>${[["grassy", "Herbu"], ["psychic", "Psychique"], ["electric", "Électrique"], ["misty", "Brumeux"]].map(([v, t]) => `<option value="${v}" ${CP.sub.terrain === v ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}`).join("")}
       <label class="f">Encaisse au moins <select id="cp-tank">${[[0, "peu importe"], [.5, "la moitié"], [.75, "les 3/4"], [1, "toutes"]].map(([v, t]) => `<option value="${v}" ${v === CP.tank ? "selected" : ""}>${t}</option>`).join("")}</select> des menaces</label>
       <label class="f">Afficher <select id="cp-lim">${[12, 25, 50].map(n => `<option ${n === CP.lim ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
-    <p class="hint" style="margin:0 0 6px">Un Pokémon n'est proposé que si au moins 8 % de ses sets jouent ${CP.req.map(esc).join(" + ") || "—"}. Il est testé avec son set habituel, ces attaques ajoutées${megaUsed ? ", sans Méga (ton équipe a déjà la sienne)" : ""}. Check = il encaisse la menace <b>et</b> lui met au moins 50 %.</p>
-    ${cands.length ? `<div style="overflow:auto"><table class="pt-tbl"><thead><tr><th></th><th>Pokémon</th>${threats.map(t => `<th style="text-align:center;font-size:10px">${spr(t.sp)}</th>`).join("")}
+    <p class="hint" style="margin:0 0 6px">Un Pokémon n'est proposé que si au moins 8 % de ses sets jouent ${CP.req.map(esc).join(" + ") || "—"}${CP.roles.length ? " et remplissent : " + CP.roles.map(k => CP_ROLES[k].lbl).join(", ") : ""}. Il est testé avec son set habituel, ces attaques ajoutées${megaUsed ? ", sans Méga (ton équipe a déjà la sienne)" : ""}. Check = il encaisse la menace <b>et</b> lui met au moins 50 %.</p><p class="hint" style="margin:0 0 6px">🛡 dégâts reçus : <span class="pt-ic g">vert &lt; 50 %</span><span class="pt-ic y">50–75</span><span class="pt-ic o">75–99</span><span class="pt-ic r">1HKO possible</span> · ⚔ dégâts infligés : <span class="pt-ic g">1HKO sûr</span><span class="pt-ic y">1HKO possible</span><span class="pt-ic o">≥ 50 %</span><span class="pt-ic r">&lt; 50 %</span></p>
+    ${cands.length ? `<div style="overflow:auto"><table class="pt-tbl"><thead><tr><th></th><th style="cursor:pointer" data-csort="name">Pokémon${CP.sort === "name" ? " ↑" : ""}</th>${threats.map((t, i) => { const on = tm && +tm[1] === i ? tm[2] : null;
+        return `<th style="text-align:center;font-size:10px;cursor:pointer" data-csort="t${i}" title="Clic : qui encaisse le mieux ${esc(SPN[t.sp])} (🛡), re-clic : qui le frappe le plus fort (⚔)">${spr(t.sp)}<div>${esc(SPN[t.sp])}${on === "d" ? " 🛡↓" : on === "o" ? " ⚔↓" : ""}</div></th>`; }).join("")}
       ${th("checks", "Checks", "menaces qu'il encaisse et frappe")}${th("tank", "🛡", "encaissement moyen")}${th("cover", "Types", "faiblesses de type de l'équipe qu'il résiste")}${th("wr", "WR équipe", "win rate des équipes avec au moins 3 de tes Pokémon + lui (20 parties min.)")}${th("score", "Score", "40 % checks, 25 % encaissement, 20 % types, 15 % win rate")}</tr></thead>
       <tbody>${cands.slice(0, CP.lim).map(c => `<tr><td><button class="addbtn" data-cadd="${c.sp}" title="Mettre ${esc(SPN[c.sp])} en ${slot + 1} avec un set ${esc(CP.req.join(" + "))} adapté à ton équipe">+</button></td>
-        <td>${mon(c.sp)}<div class="mute" style="font-size:10.5px">${CP.req.map((m, i) => `${esc(m)} ${Math.round(c.share[i] * 100)}%`).join(" · ")}</div></td>
+        <td>${mon(c.sp)}<div class="mute" style="font-size:10.5px">${[...CP.req.map((m, i) => `${esc(m)} ${Math.round(c.share[i] * 100)}%`), ...c.roles.map(r => `${esc(r.ab || r.mv)} ${Math.round(r.p * 100)}%`)].join(" · ")}</div></td>
         ${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}
         <td class="num"><b>${c.checks}</b>/${c.cells.length}</td><td class="num">${Math.round(c.tank * 100)}</td>
         <td style="white-space:nowrap">${c.cover.map(w => typeBadge(w.t)).join("") || `<span class="mute">–</span>`}</td>
         <td class="num">${c.pr[0] ? fmtWr(pct(c.pr[1], c.pr[1] + c.pr[2])) + ` <span class="mute" style="font-size:11px">(${c.pr[0]})</span>` : `<span class="mute">–</span>`}</td><td class="num">${Math.round(c.score * 100)}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="hint">Aucun Pokémon ne remplit toutes les conditions. Retire une attaque obligatoire ou baisse « encaisse au moins ».</p>`}`;
-  $$("[data-csort]").forEach(h => h.onclick = () => { CP.sort = h.dataset.csort; renderTab(); });
+  $$("[data-csort]").forEach(h => h.onclick = () => { const k = h.dataset.csort;
+    if (/^t\d+$/.test(k)) CP.sort = CP.sort === k + "d" ? k + "o" : CP.sort === k + "o" ? "score" : k + "d"; else CP.sort = k; renderTab(); });
+  $$("[data-crole]").forEach(b => b.onclick = () => { const k = b.dataset.crole; CP.roles = CP.roles.includes(k) ? CP.roles.filter(x => x !== k) : [...CP.roles, k]; renderTab(); });
+  $$("[data-csub]").forEach(x => x.onchange = e => { CP.sub[x.dataset.csub] = e.target.value; renderTab(); });
   $("#cp-slot").onchange = e => { CP.slot = +e.target.value; renderTab(); };
   $$("[data-crm]").forEach(b => b.onclick = () => { const sp = +b.dataset.crm; CP.removed.push(sp); CP.extra = CP.extra.filter(x => x !== sp); renderTab(); });
   $$("[data-creq]").forEach(b => b.onclick = () => { CP.req = CP.req.filter(x => x !== b.dataset.creq); renderTab(); });
@@ -2186,6 +2214,7 @@ function renderCompl(el, mine0) {
   $("#cp-tank").onchange = e => { CP.tank = +e.target.value; renderTab(); }; $("#cp-lim").onchange = e => { CP.lim = +e.target.value; renderTab(); };
   $$("[data-cadd]").forEach(b => b.onclick = () => { const sp = +b.dataset.cadd, r = fitSet(sp, CP.req.slice(), mine.slice(0, 1).map(f => ({ sp: f.sp, mv: [] })), curTeam.mons.filter((m, k) => k !== slot && m && m.item).map(m => m.item));
     if (megaUsed && isMegaStone(r.set.item)) { const alt = noMegaSet(sp); r.set.item = curTeam.mons.some(m => m.item === alt.item) ? "" : alt.item; }
+    CP.roles.forEach(k => { const ro = roleOk(sp, k, CP.sub[k]); if (ro && ro.ab) r.set.ability = ro.ab; if (ro && ro.mv && !r.set.moves.includes(ro.mv)) { const j = r.set.moves.findIndex(x => !x || !CP.req.includes(x)); if (j >= 0) r.set.moves[j] = ro.mv; } });
     curTeam.mons[slot] = r.set; saveTeam(curTeam); ACT = slot; CP.slot = slot; renderEditor(); setTimeout(() => { const nn = document.querySelector(`.slot[data-j='${slot}'] .fit-note`); if (nn) nn.textContent = r.note; }, 50); });
 }
 // ---------- 🎯 Objectifs : spread sur mesure (1HKO X, encaisser Y, plus rapide que Z, avec tel objet)
