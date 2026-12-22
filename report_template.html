@@ -174,6 +174,19 @@
   .tchip img { width:52px; height:52px; } .tchip.on { border-color:#1f2a37; box-shadow:0 3px 0 #1f2a37; } .tchip span .type { font-size:9px; padding:0 4px; }
   .tm-main { display:grid; grid-template-columns:minmax(340px, 400px) 1fr; gap:12px; align-items:start; }
   #tm-aside .pt-ic { width:17px; font-size:10px; margin:0; }
+  .cmp-card { border:1.5px solid var(--line); border-radius:10px; padding:7px 9px; margin:0 0 7px; background:#fff; }
+  .cmp-card.ref { background:#f6f9fd; border-style:dashed; }
+  .cmp-head { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .cmp-lbl { font:700 12px var(--px); background:#1f2a37; color:#fff; border-radius:6px; padding:2px 7px; }
+  .cmp-card.ref .cmp-lbl { background:#8a95a5; }
+  .cmp-nat { font-size:12px; font-weight:600; } .cmp-cnt { margin-left:auto; font:600 12px var(--num); white-space:nowrap; } .cmp-cnt b { margin-left:4px; font-weight:600; color:var(--mute); } .cmp-cnt b.good { color:#1e8a4f; }
+  .cmp-sps { margin:5px 0 3px; display:flex; flex-wrap:wrap; gap:3px; align-items:center; }
+  .cmp-sp { font:700 11px var(--num); border-radius:5px; padding:1px 6px; background:#f1f4f8; }
+  .cmp-item { font-size:11px; border:1px solid var(--line); border-radius:5px; padding:0 6px; color:var(--text); }
+  .cmp-diff { display:flex; flex-wrap:wrap; gap:3px; margin:3px 0; }
+  .cmp-pill { display:inline-flex; align-items:center; gap:2px; font-size:11px; border-radius:6px; padding:0 6px 0 3px; white-space:nowrap; }
+  .cmp-pill img { width:20px; height:20px; margin:-3px 0; } .cmp-pill.g { background:#dff5e8; color:#1e6e43; } .cmp-pill.r { background:#fde2df; color:#a52a20; }
+  .cmp-acts { display:flex; gap:5px; margin-top:4px; } .cmp-acts .btn { padding:2px 10px; }
   #tm-aside .card { position:sticky; top:76px; max-height:calc(100vh - 90px); overflow:auto; }
   .tm-right { margin:0; max-height:calc(100vh - 90px); overflow:auto; position:sticky; top:76px; }
   @media (max-width: 1000px) { .tm-main { grid-template-columns:1fr; } .tm-right { max-height:none; position:static; } .tstrip { grid-template-columns:repeat(3, 1fr); } }
@@ -397,6 +410,7 @@
 
 <!-- MES ÉQUIPES -->
 <section class="view" id="v-teams">
+  <div id="filters-teams"></div>
   <div id="teams-store-warn"></div>
   <div class="card c-green" id="teams-list-card">
     <h2>Mes équipes <span style="margin-left:auto" class="row">
@@ -565,7 +579,8 @@ function go(v, push = true, record = true) {
   VIEWS.forEach(x => $("#v-" + x).classList.toggle("on", x === v));
   $$(".mbtn").forEach(b => b.classList.toggle("on", b.dataset.v === v || (b.dataset.group && b.dataset.group === GROUP[v])));
   $$("[data-menu]").forEach(m => m.classList.remove("open"));
-  if (v === "poke") { $("#filters-poke").appendChild($("#filters")); $("#filters-note").style.display = ""; }
+  if (v === "poke") { $("#filters-poke").appendChild($("#filters")); $("#filters-note").style.display = ""; $("#filters-note").textContent = "Ces filtres s'appliquent à la fiche (source « Tournois + Showdown ») : sets, coéquipiers, face-à-face et équipes. Le ladder in-game n'est pas filtrable."; }
+  if (v === "teams") { $("#filters-teams").appendChild($("#filters")); $("#filters-note").style.display = ""; $("#filters-note").textContent = "Ces filtres s'appliquent à toute l'analyse de tes équipes : menaces, sets habituels, Set adapté, partenaires, win rates. Les calcs utilisent les sets les plus joués selon ces filtres (ou le ladder in-game)."; }
   if (v === "search") { $("#filters-home").appendChild($("#filters")); $("#filters-note").style.display = "none"; }
   if (v === "teams") renderTeamList();
   if (v === "speed") renderSpeed();
@@ -716,7 +731,9 @@ let S = [], MODE = "all", THR = { k: 1, d: 1 };
 const INB = new Uint8Array(NT);
 const pairsOf = sp => sp.flatMap((x, j) => sp.slice(j + 1).map(y => x < y ? x * 4096 + y : y * 4096 + x));
 const fm = $("#f-fmt"), fmtCount = {}; T.forEach(t => fmtCount[t[4]] = (fmtCount[t[4]] || 0) + 1);
-fm.innerHTML = `<option value="-1" selected>tous (${NT})</option>` + D.fm.map((f, i) => `<option value="${i}">${esc(f)} (${fmtCount[i] || 0})</option>`).join("");
+// par défaut : la régulation en cours (la plus récente) si elle a au moins 1 000 équipes, sinon toutes
+const curFmt = (() => { const i = D.fm.indexOf(D.meta.newReg || ""); const j = i >= 0 ? i : D.fm.length - 1; return (fmtCount[j] || 0) >= 1000 ? j : -1; })();
+fm.innerHTML = `<option value="-1" ${curFmt < 0 ? "selected" : ""}>tous (${NT})</option>` + D.fm.map((f, i) => `<option value="${i}" ${i === curFmt ? "selected" : ""}>${esc(f)} (${fmtCount[i] || 0})${i === curFmt ? " · en cours" : ""}</option>`).join("");
 const hasType = (sp, t) => !t || (D.spt[sp] || []).includes(t);
 
 function baseFilter() {
@@ -945,7 +962,7 @@ $("#threats").addEventListener("click", e => { const c = e.target.closest(".ctr"
 $$("#thr-kind button").forEach(b => b.onclick = () => { THR.k = +b.dataset.k; $$("#thr-kind button").forEach(x => x.classList.toggle("on", x === b)); $("#thr-min").value = THR.k === 1 ? 10 : 6; run(); });
 $$("#thr-dir button").forEach(b => b.onclick = () => { THR.d = +b.dataset.d; $$("#thr-dir button").forEach(x => x.classList.toggle("on", x === b)); run(); });
 ["#f-lim", "#f-off", "#f-sd", "#f-fmt", "#f-days", "#f-players", "#f-top", "#f-rating", "#f-rating-max", "#f-type", "#thr-min", "#ctr-min"].forEach(s => $(s).addEventListener("change", run));
-["#f-lim", "#f-off", "#f-sd", "#f-fmt", "#f-days", "#f-players", "#f-top", "#f-rating", "#f-rating-max", "#f-type"].forEach(s => $(s).addEventListener("change", () => { if (CURV === "poke") { if (ficheSrc === "ladder") ficheSrc = "tour"; renderPokeList(); renderFiche(); } }));
+["#f-lim", "#f-off", "#f-sd", "#f-fmt", "#f-days", "#f-players", "#f-top", "#f-rating", "#f-rating-max", "#f-type"].forEach(s => $(s).addEventListener("change", () => { if (CURV === "teams" && curTeam) { renderTab(); return; } if (CURV === "poke") { if (ficheSrc === "ladder") ficheSrc = "tour"; renderPokeList(); renderFiche(); } }));
 // k optimal pour une liste d'espèces (au moins 30 équipes)
 function autoMode(sel) { const base = baseFilter(); for (let k = sel.length; k >= 2; k--) { const mode = k === sel.length ? "all" : String(k); let n = 0;
   for (let i = 0; i < NT && n < 30; i++) if (base(T[i]) && matchSel(T[i], sel, mode)) n++; if (n >= 30) return mode; } return sel.length > 1 ? "2" : "all"; }
@@ -1521,7 +1538,7 @@ function renderEditor() {
     <div id="tm-paste-out"></div></div>
     <div class="tstrip" id="tm-strip"></div>
     <div class="tm-main"><div><div id="tm-slot"></div><div id="tm-aside"></div></div>
-      <div class="card c-purple tm-right"><div class="row" style="margin-bottom:6px"><span class="seg" id="tm-tabs"><button data-t="vsmeta">Vs méta</button><button data-t="goals">🎯 Objectifs</button><button data-t="partner">Partenaire idéal</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></div>
+      <div class="card c-purple tm-right"><div class="row" style="margin-bottom:6px"><span class="seg" id="tm-tabs"><button data-t="vsmeta">Vs méta</button><button data-t="goals">🎯 Objectifs</button><button data-t="compl">🧩 Complémentaire</button><button data-t="partner">Partenaire idéal</button><button data-t="speed">Vitesses</button><button data-t="leads">Leads</button><button data-t="calc">Calc vs menaces</button><button data-t="weak">Faiblesses</button></span></div>
       <div id="tm-tab"></div></div></div>`;
   $("#tm-name").oninput = e => { t.name = e.target.value; saveTeam(t); renderTeamList(); };
   $("#tm-close").onclick = () => { el.innerHTML = ""; curTeam = null; };
@@ -1607,6 +1624,7 @@ function renderTab() {
   if (TAB === "vsmeta") return renderVsMeta(el, mine);
   if (TAB === "partner") return renderPartner(el, mine);
   if (TAB === "goals") return renderGoals(el, mine);
+  if (TAB === "compl") return renderCompl(el, mine);
   if (TAB === "leads") return renderLeads(el, mine);
   return renderWeak(el, mine);
 }
@@ -1711,21 +1729,38 @@ const natOf = (up, down) => Object.keys(NATURES).find(n => NATURES[n][0] === up 
 const atkIdxOf = f => { const dm = f.moves.map(x => MVI[x]).filter(m => m && m[1] !== "Status" && m[2]);
   return dm.filter(m => m[1] === "Physical").length >= dm.filter(m => m[1] === "Special").length ? 1 : 3; };
 // menaces des Pokémon principaux : données (win rate des équipes qui les jouent) + calc (qui peut les 1HKO)
-function partnerThreats(mains, mine) {
-  // score = w × usage (relatif au plus joué) + (1 − w) × menace ; menace = max(données : ton WR contre lui, calc : il 1HKO ton principal)
-  const out = new Map(), mySp = new Set(mine.map(f => f.sp)), cond = { ...CALC, crit: false }, wu = (PT.wUse ?? 40) / 100;
-  const sel = mains.map(f => ({ sp: f.sp, mv: [], it: -1 })), base = baseFilter(), M = [];
-  for (let i = 0; i < NT; i++) if (base(T[i]) && matchSel(T[i], sel, "all")) M.push(i);
-  let w = 0, l = 0; for (const i of M) { w += TW[i]; l += TL[i]; } const baseWr = pct(w, w + l) ?? 50;
-  const U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c));
-  const get = sp => out.get(sp) || out.set(sp, { sp, why: [], thr: 0.5, use: (U.c[sp] || 0) / maxU, usePct: 100 * (U.c[sp] || 0) / Math.max(1, U.n) }).get(sp);
-  threatRows(M, baseWr, 1, 15).filter(r => !mySp.has(r.k)).forEach(r => { const thr = Math.max(0, Math.min(1, (baseWr - r.adj) / 30 + 0.5));
-    if (thr >= 0.63 && r.g >= 20) { const e = get(r.k); e.thr = Math.max(e.thr, thr); e.why.push(`${mains.length > 1 ? "vos" : "ton"} WR ${r.wr.toFixed(0)}% (${r.g} matchs)`); } });
-  for (const o of metaList(40)) { if (mySp.has(o.sp)) continue; const of = fighter(commonSet(o.sp)); if (!of) continue;
-    for (const m of mains) { const bh = bestHit(of, m, cond).best; if (bh && bh.pmax >= 100) { const e = get(o.sp);
-      e.why.push(`${bh.ko1 >= 1 ? "1HKO" : "peut 1HKO"} ${m.mega || m.name} (${bh.move})`); e.thr = Math.max(e.thr, bh.ko1 >= 1 ? 0.95 : 0.75); } } }
-  return [...out.values()].map(e => ({ ...e, score: wu * e.use + (1 - wu) * e.thr })).sort((a, b) => b.score - a.score);
+// ---------- Classement unique des menaces (Partenaire idéal, Complémentaire, Calc vs menaces, Comparer les sets)
+// danger (0-1) = 45 % calc (dégâts sur la ou les cibles, bonus 1HKO) + 35 % données (ton win rate contre lui, pondéré par le nombre de parties)
+//              + 20 % types (part des cibles faibles à ses attaques)
+// score = danger × fréquence^k   (fréquence = son usage / celui du plus joué ; k = poids de l'usage : 0, 0,5 ou 1)
+let RANK_K = 0.5; try { const v = parseFloat(localStorage.getItem("vgcagg.rankk")); if (!isNaN(v)) RANK_K = v; } catch (e) {}
+const kSel = id => `<label class="f" title="Score = danger × fréquence^k. 0 : seulement le danger. 1 : un Pokémon deux fois moins joué compte deux fois moins.">Poids de l'usage <select id="${id}">${[[0, "aucun (danger seul)"], [0.5, "modéré (recommandé)"], [1, "fort"]].map(([v, t]) => `<option value="${v}" ${v === RANK_K ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+const bindK = id => { const e = $("#" + id); if (e) e.onchange = ev => { RANK_K = +ev.target.value; try { localStorage.setItem("vgcagg.rankk", RANK_K); } catch (er) {} renderTab(); }; };
+function rankThreats(targets, mine) {
+  const cond = { ...CALC, crit: false }, mySp = new Set(mine.map(f => f.sp)), U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c));
+  const sel = targets.map(f => ({ sp: f.sp, mv: [], it: -1 })), mode = sel.length <= 2 ? "all" : autoMode(sel), base = baseFilter(), M = [];
+  for (let i = 0; i < NT; i++) if (base(T[i]) && matchSel(T[i], sel, mode)) M.push(i);
+  let w = 0, l = 0; M.forEach(i => { w += TW[i]; l += TL[i]; }); const baseWr = pct(w, w + l) ?? 50;
+  const wr = new Map(threatRows(M, baseWr, 1, 15).map(r => [r.k, r]));
+  const pool = [...new Set([...metaList(60).map(x => x.sp), ...[...wr.keys()].filter(sp => (U.c[sp] || 0) > 0)])].filter(sp => !mySp.has(sp));
+  const nT = Math.max(1, targets.length);
+  return pool.map(sp => { const of = fighter(commonSet(sp)); if (!of) return null;
+    const hits = targets.map(t => bestHit(of, t, cond).best);
+    const ko = hits.filter(b => b && b.ko1 >= 1).length, koP = hits.filter(b => b && b.pmax >= 100).length, hurt = hits.filter(b => b && b.pmax >= 60).length;
+    const calc = Math.min(1, hits.reduce((a, b) => a + (b ? Math.min(1, b.pmax / 100) : 0), 0) / nT + 0.15 * koP / nT);
+    const mvTypes = [...new Set(of.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2]).map(m => m[0]))];
+    const typ = targets.filter(t => mvTypes.some(ty => (ABIL_IMMUNE[t.ability] === ty ? 0 : eff(ty, t.types)) > 1)).length / nT;
+    const r = wr.get(sp), conf = r ? r.g / (r.g + 50) : 0, d0 = r ? Math.max(0, Math.min(1, (baseWr - r.adj) / 30 + 0.5)) : 0.5, data = 0.5 + (d0 - 0.5) * conf;
+    const danger = 0.45 * calc + 0.35 * data + 0.2 * typ, freq = (U.c[sp] || 0) / maxU;
+    const who = targets.length === 1 ? (targets[0].mega || targets[0].name) : null, why = [];
+    if (koP) { const b = hits.find(x => x && x.pmax >= 100); why.push(who ? `${ko ? "1HKO" : "peut 1HKO"} ${who} (${b.move})` : `1HKO ${koP} membre${koP > 1 ? "s" : ""}`); }
+    else if (hurt) why.push(who ? `${Math.round(Math.max(...hits.map(b => b ? b.pmax : 0)))} % sur ${who}` : `frappe ${hurt} membre${hurt > 1 ? "s" : ""} à +60 %`);
+    if (r && r.d < -3) why.push(`${targets.length > 1 ? "WR équipe" : "ton WR"} ${r.wr.toFixed(0)}% (${r.g})`);
+    return { sp, f: of, ko: koP, hurt, wr: r, calc, data, typ, danger, freq, usePct: 100 * (U.c[sp] || 0) / Math.max(1, U.n), why, score: danger * Math.pow(Math.max(freq, 1e-4), RANK_K) }; })
+    .filter(x => x && x.danger >= 0.5 && (x.koP || x.ko || x.hurt || (x.wr && x.wr.d < -3)))
+    .sort((a, b) => b.score - a.score);
 }
+const partnerThreats = (mains, mine) => rankThreats(mains, mine);
 // besoin défensif : pour chaque menace, dégât max (toutes ses attaques) selon l'investissement en Déf / Déf. Spé
 function survivePlan(cand, threats, cond, itemsTry, opts = {}) {
   // opts.reserve : SP gardés tels quels [atk, spa, spe] (ex. la Vitesse choisie) ; opts.rest = "bulk" : le reste va en PV / défenses
@@ -1849,7 +1884,7 @@ function renderPartner(el, mine) {
   el.innerHTML = `<p class="hint" style="margin-top:0">${mains.some(m => m.mega) ? `<b>${esc(mains.find(m => m.mega).mega)}</b> prend déjà la Méga (une seule par combat) : les versions Méga des partenaires sont marquées ⚠. ` : ""}1. Choisis ton ou tes Pokémon principaux. 2. L'outil trouve leurs pires menaces (données + calc). 3. Il classe les partenaires qui encaissent et frappent ces menaces, et calcule le spread nécessaire.</p>
     <div class="vm-pick">${mine.map((f, j) => `<button data-mj="${j}" class="${PT.mains.includes(j) ? "on" : ""}"><img src="${sprite(f.sp)}" onerror="this.style.visibility='hidden'">${esc(f.mega || f.name)}${PT.mains.includes(j) ? " ★" : ""}</button>`).join("")}</div>
     <div class="row" style="margin:6px 0"><h3 style="margin:0">Menaces de ${mains.map(m => esc(m.mega || m.name)).join(" + ")}</h3>
-      <label class="f" title="Comment choisir les menaces : les plus jouées, les plus dangereuses, ou un mélange">Priorité <select id="pt-wu">${[[0, "menaces seulement"], [25, "25 % usage / 75 % menace"], [40, "40 % usage / 60 % menace"], [50, "50 / 50"], [60, "60 % usage / 40 % menace"]].map(([v, t]) => `<option value="${v}" ${v === (PT.wUse ?? 40) ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${kSel("pt-k")}
       <label class="f">Nombre <select id="pt-n">${[4, 5, 6, 8, 10].map(n => `<option ${n === PT.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
     <div>${threats.map(t => `<span class="pt-thr" title="${esc(t.why.join(" · "))}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${t.sp}">${esc(t.f.mega || SPN[t.sp])}</span><span class="mute" style="font-size:11px">${esc(t.why[0] || "")}${t.usePct != null ? ` · usage ${t.usePct.toFixed(1)}%` : ""}</span><button data-rm="${t.sp}" title="retirer">×</button></span>`).join("") || `<span class="mute">Aucune menace nette trouvée avec ces filtres.</span>`}
       <input id="pt-add" placeholder="+ menace…" style="width:140px;margin-left:4px"></div>
@@ -1867,7 +1902,7 @@ function renderPartner(el, mine) {
     <div id="pt-detail">${cur ? partnerDetail(cur, threats, mine, cond) : `<p class="hint">Clique sur un Pokémon pour voir le détail : ce qu'il encaisse, ce qu'il frappe, et le spread / l'objet nécessaires.</p>`}</div>` : ""}`;
   $$("[data-mj]").forEach(b => b.onclick = () => { const j = +b.dataset.mj; PT.mains = PT.mains.includes(j) ? PT.mains.filter(x => x !== j) : [...PT.mains, j].slice(-2); PT.cand = null; PT.test = null; renderTab(); });
   $$("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); const sp = +b.dataset.rm; PT.removed.push(sp); PT.extra = PT.extra.filter(x => x !== sp); renderTab(); });
-  $("#pt-wu") && ($("#pt-wu").onchange = e => { PT.wUse = +e.target.value; PT.cand = null; renderTab(); });
+  bindK("pt-k");
   $("#pt-n") && ($("#pt-n").onchange = e => { PT.n = +e.target.value; PT.cand = null; renderTab(); });
   $("#pt-rank") && ($("#pt-rank").onchange = e => { PT.rank = e.target.value; PT.sort = null; renderTab(); });
   $("#pt-addslot") && ($("#pt-addslot").onchange = e => { PT.addSlot = +e.target.value; });
@@ -1912,20 +1947,34 @@ function renderAside() {
   const ref = sets[0], nm = t => esc(t.f.mega || SPN[t.sp]);
   const short = pl => `${esc(pl.item || "sans objet")} · ${esc(pl.nat)} · ${pl.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}`;
   const cell = e => `<span class="pt-ic ${e.surv ? "g" : "r"}" title="il te fait ${e.take ? e.take.pmin.toFixed(0) + "–" + e.take.pmax.toFixed(0) + "%" : "rien"}">🛡</span><span class="pt-ic ${e.ko ? "g" : e.deal && e.deal.pmax >= 50 ? "o" : "r"}" title="tu lui fais ${e.deal ? e.deal.pmin.toFixed(0) + "–" + e.deal.pmax.toFixed(0) + "%" : "rien"}">⚔</span>`;
-  const diff = x => { if (x === ref) return ""; const g = [], l = [];
+  // gains / pertes par rapport à la référence, sous forme de petites pastilles avec sprite
+  const delta = x => { const g = [], l = [];
     x.ev.forEach((e, i) => { const r = ref.ev[i];
-      if (e.surv && !r.surv) g.push("encaisse " + nm(e.t)); if (!e.surv && r.surv) l.push("n'encaisse plus " + nm(e.t));
-      if (e.ko && !r.ko) g.push("1HKO " + nm(e.t)); if (!e.ko && r.ko) l.push("ne 1HKO plus " + nm(e.t));
-      if (e.ms > e.os && r.ms <= r.os) g.push("dépasse " + nm(e.t)); if (e.ms <= e.os && r.ms > r.os) l.push("plus lent que " + nm(e.t)); });
-    return `<div style="font-size:12px;margin:2px 0 8px"><b>${x.lbl}</b> vs ${refLabel.toLowerCase()} : ${g.length ? `<span class="good">+ ${g.join(", ")}</span>` : `<span class="mute">rien de gagné</span>`}${l.length ? ` · <span class="bad">− ${l.join(", ")}</span>` : ""} <span class="mute">(Vit ${ref.ev[0]?.ms} → ${x.ev[0]?.ms})</span></div>`; };
-  el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>${PT.cmp.note ? `<p class="hint" style="margin:0">${PT.cmp.note}</p>` : ""}
-    <p class="hint" style="margin-top:0">${refLabel === "Actuel" ? "Ton set actuel, le set habituel du méta," : "Son set habituel,"} les 2 meilleurs pour encaisser (🛡${PT.cmp.reserve ? ", en gardant ta Vitesse et tes SP d'attaque" : ""}) et les 2 meilleurs pour 1HKO (⚔), contre tes menaces. ${forced ? `Objet imposé : ${esc(forced)}.` : keepStone ? `Objet : ${esc(f.set.item)} gardé (sinon plus de Méga) ; seuls la nature et les SP changent.` : "Objets essayés automatiquement" + (status ? " (sans Veste de Combat ni objet Choix : ton set a des capacités de statut)." : ".")} Tous les sets gardent tes attaques : ${f.moves.map(esc).join(", ")}.</p>
-    ${sets.map(x => `<div style="font-size:12px"><b>${x.lbl}</b> : ${short(x.pl)} · <span class="good">🛡 ${x.ev.filter(e => e.surv).length}</span> / <span class="good">⚔ ${x.ev.filter(e => e.ko).length}</span></div>`).join("")}
-    <div style="overflow:auto;margin:8px 0"><table style="font-size:12px"><thead><tr><th>Menace</th>${sets.map(x => `<th style="text-align:center;padding:4px 2px" title="${short(x.pl)}">${x.lbl === "Habituel" ? "Hab." : x.lbl}</th>`).join("")}</tr></thead>
-      <tbody>${threats.map((t, i) => `<tr><td style="white-space:nowrap;max-width:90px;overflow:hidden;text-overflow:ellipsis" title="${nm(t)}">${nm(t)}</td>${sets.map(x => `<td style="text-align:center;white-space:nowrap;padding:3px 1px">${cell(x.ev[i])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-    ${sets.slice(1).map(diff).join("")}
-    <div class="row">${sets.map((x, k) => `<button class="btn ghost sm" data-asidecopy="${k}">Copier ${x.lbl}</button>`).join("")}</div>
-    ${PT.cmp.applySlot != null ? `<div class="row" style="margin-top:4px">${sets.slice(1).map((x, k) => `<button class="btn sm" data-asideapply="${k + 1}">Appliquer ${x.lbl}</button>`).join("")}</div>` : ""}</div>`;
+      if (e.surv && !r.surv) g.push(["🛡", e.t]); if (!e.surv && r.surv) l.push(["🛡", e.t]);
+      if (e.ko && !r.ko) g.push(["⚔", e.t]); if (!e.ko && r.ko) l.push(["⚔", e.t]);
+      if (e.ms > e.os && r.ms <= r.os) g.push(["⏱", e.t]); if (e.ms <= e.os && r.ms > r.os) l.push(["⏱", e.t]); });
+    return { g, l }; };
+  const pill = ([ic, t], good) => `<span class="cmp-pill ${good ? "g" : "r"}" title="${good ? "gagne" : "perd"} : ${ic === "🛡" ? "encaisse" : ic === "⚔" ? "1HKO" : "plus rapide que"} ${nm(t)}">${ic}<img src="${sprite(t.sp)}" onerror="this.remove()">${nm(t)}</span>`;
+  const spPills = pl => pl.spv.map((v, i) => v ? `<span class="cmp-sp ${STAT_CLS[i]}">${v} ${SP_LBL[i]}</span>` : "").join("");
+  const N = threats.length, cnt = x => [x.ev.filter(e => e.surv).length, x.ev.filter(e => e.ko).length, x.ev[0] ? x.ev[0].ms : 0];
+  const best = [0, 1, 2].map(k => Math.max(...sets.map(x => cnt(x)[k])));
+  const tag = x => x.lbl === refLabel ? "réf." : x.lbl;
+  const card = (x, k) => { const [nS, nK, sp] = cnt(x), d = x === ref ? null : delta(x);
+    return `<div class="cmp-card ${x === ref ? "ref" : ""}">
+      <div class="cmp-head"><span class="cmp-lbl">${esc(x.lbl)}</span><span class="cmp-nat">${esc(x.pl.nat)} ${natLbl(x.pl.nat)}</span>
+        <span class="cmp-cnt"><b class="${nS === best[0] ? "good" : ""}" title="menaces encaissées">🛡 ${nS}/${N}</b> <b class="${nK === best[1] ? "good" : ""}" title="menaces 1HKO">⚔ ${nK}/${N}</b> <b class="${sp === best[2] ? "good" : ""}" title="Vitesse">⏱ ${sp}</b></span></div>
+      <div class="cmp-sps">${spPills(x.pl)}${x.pl.item !== f.set.item ? `<span class="cmp-item">${esc(x.pl.item || "sans objet")}</span>` : ""}</div>
+      ${d ? (d.g.length || d.l.length ? `<div class="cmp-diff">${d.g.map(p => pill(p, true)).join("")}${d.l.map(p => pill(p, false)).join("")}</div>` : `<div class="mute" style="font-size:11.5px">même résultat que ${esc(refLabel.toLowerCase())}</div>`) : ""}
+      <div class="cmp-acts">${PT.cmp.applySlot != null && x !== ref ? `<button class="btn sm" data-asideapply="${k}">Appliquer</button>` : ""}<button class="btn ghost sm" data-asidecopy="${k}">Copier</button></div></div>`; };
+  el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>
+    <p class="hint" style="margin:0 0 8px">Contre ses <b>${N} menaces principales</b>. Vert = gagné par rapport à ${esc(refLabel.toLowerCase())}, rouge = perdu. 🛡 encaisse · ⚔ 1HKO · ⏱ plus rapide.
+      <span class="link" id="cmp-info">ⓘ</span></p>
+    <div id="cmp-more" class="hint" style="display:none;margin:-4px 0 8px">${PT.cmp.note ? PT.cmp.note + " " : ""}${refLabel === "Actuel" ? "Sets comparés : ton set actuel (réf.), le set habituel du méta," : "Sets comparés : son set habituel (réf.),"} les 2 meilleurs pour encaisser${PT.cmp.reserve ? " (Vitesse et SP d'attaque gardés)" : ""} et les 2 meilleurs pour 1HKO. Objet : ${forced ? esc(forced) + " (imposé)" : keepStone ? esc(f.set.item) + " gardé (sinon plus de Méga)" : "essayés automatiquement"}. Attaques gardées : ${f.moves.map(esc).join(", ")}.</div>
+    ${sets.map(card).join("")}
+    <details style="margin-top:6px"><summary class="mute" style="font-size:12px">Détail menace par menace</summary>
+      <div style="overflow:auto;margin-top:6px"><table style="font-size:12px"><thead><tr><th>Menace</th>${sets.map(x => `<th style="text-align:center;padding:4px 2px" title="${short(x.pl)}">${esc(tag(x))}</th>`).join("")}</tr></thead>
+      <tbody>${threats.map((t, i) => `<tr><td style="white-space:nowrap;max-width:90px;overflow:hidden;text-overflow:ellipsis" title="${nm(t)}">${nm(t)}</td>${sets.map(x => `<td style="text-align:center;white-space:nowrap;padding:3px 1px">${cell(x.ev[i])}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details></div>`;
+  $("#cmp-info").onclick = () => { const m = $("#cmp-more"); m.style.display = m.style.display === "none" ? "" : "none"; };
   $$("[data-asideapply]").forEach(b => b.onclick = () => { const x = sets[+b.dataset.asideapply], m = curTeam.mons[PT.cmp.applySlot];
     m.item = x.pl.item; m.nature = x.pl.nat; m.spv = x.pl.spv.slice(); saveTeam(curTeam); renderActiveSlot(); renderStrip(); renderTab(); });
   $$("[data-asidecopy]").forEach(b => b.onclick = () => { const x = sets[+b.dataset.asidecopy]; copyBtn(b, setPaste(c.sp, { item: x.pl.item, ability: f.set.ability, nature: x.pl.nat, moves: f.set.moves, spv: x.pl.spv })); });
@@ -2026,6 +2075,119 @@ function fitSet(sp, want, ctx = [], usedItems = []) {
   return { set, note: note + miss + (!set.item && n ? " Objet laissé vide : les objets joués avec ces attaques sont déjà portés dans l'équipe (Item Clause)." : "") };
 }
 
+
+// --- encaissement sur plusieurs tours (Perish : il faut tenir longtemps, pas seulement éviter le 1HKO)
+const RESIST_BERRY = { "Occa Berry": "Fire", "Passho Berry": "Water", "Wacan Berry": "Electric", "Rindo Berry": "Grass", "Yache Berry": "Ice", "Chople Berry": "Fighting",
+  "Kebia Berry": "Poison", "Shuca Berry": "Ground", "Coba Berry": "Flying", "Payapa Berry": "Psychic", "Tanga Berry": "Bug", "Charti Berry": "Rock", "Kasib Berry": "Ghost",
+  "Haban Berry": "Dragon", "Colbur Berry": "Dark", "Babiri Berry": "Steel", "Roseli Berry": "Fairy", "Chilan Berry": "Normal" };
+function resistBerriesFor(me, TK) { const out = new Set();
+  for (const t of TK) { const b = bestHit(t.f, me, { ...CALC, crit: false }).best; if (!b || b.imm) continue;
+    const berry = Object.keys(RESIST_BERRY).find(k => RESIST_BERRY[k] === b.type && (b.eff > 1 || b.type === "Normal")); if (berry && ITEMSET.has(berry)) out.add(berry); }
+  return [...out]; }
+// soins / dégâts par fin de tour, en fractions de PV : Restes, Champ Herbu (si au sol), sable (sauf Roche / Sol / Acier / Envelocape…)
+function residualOf(me, item, G) {
+  if (G.resid === "none") return { heal: 0, chip: 0, lbl: [] };
+  const abil = curTeam.mons.map(m => m && m.ability), lbl = [];
+  const grassy = (CALC.terrain === "grassy" || (CALC.terrain === "auto" && abil.includes("Grassy Surge"))) && !(me.types || []).includes("Flying") && me.ability !== "Levitate";
+  const sand = (CALC.weather === "sand" || (CALC.weather === "auto" && abil.includes("Sand Stream"))) && !(me.types || []).some(t => ["Rock", "Ground", "Steel"].includes(t))
+    && !["Sand Veil", "Sand Rush", "Sand Force", "Overcoat", "Magic Guard"].includes(me.ability) && item !== "Safety Goggles";
+  let heal = 0, chip = 0;
+  if (item === "Leftovers") { heal += 1 / 16; lbl.push("Restes +1/16"); }
+  if (grassy) { heal += 1 / 16; lbl.push("Champ Herbu +1/16"); }
+  if (sand) { chip += 1 / 16; lbl.push("sable −1/16"); }
+  return { heal, chip, lbl };
+}
+// r = [dégât max, attaque, type, efficacité] ; true si on survit à n coups consécutifs (un par tour)
+function hitsOK(H, r, n, res, item, trace) {
+  let hp = H, sitrus = item === "Sitrus Berry", berry = RESIST_BERRY[item] && r[2] === RESIST_BERRY[item] && (r[3] > 1 || r[2] === "Normal");
+  for (let i = 0; i < n; i++) {
+    let dmg = r[0]; if (berry) { dmg = Math.floor(dmg / 2); berry = false; }
+    hp -= dmg; if (hp <= 0) { if (trace) trace.left = hp; return false; }
+    if (sitrus && hp <= H / 2) { hp += Math.floor(H / 4); sitrus = false; }
+    if (i < n - 1) { hp += Math.floor(H * res.heal) - Math.floor(H * res.chip); if (hp <= 0) { if (trace) trace.left = hp; return false; } hp = Math.min(H, hp); }
+  }
+  if (trace) trace.left = hp; return true;
+}
+
+// ---------- 🧩 Complémentaire : le Pokémon qui comble les faiblesses de l'équipe, avec un rôle imposé (ex. Fake Out + Protect, tanky)
+let CP = { team: null, req: ["Fake Out", "Protect"], extra: [], removed: [], n: 8, lim: 25, sort: "score", tank: 0 };
+const teamTypeWeak = mine => TYPES.map(t => { const e = mine.map(f => ABIL_IMMUNE[f.ability] === t ? 0 : eff(t, f.types));
+  return { t, weak: e.filter(v => v > 1).length, res: e.filter(v => v < 1).length }; }).filter(x => x.weak >= 2 && x.weak > x.res).sort((a, b) => b.weak - a.weak || a.res - b.res);
+// part des sets d'un Pokémon qui jouent une attaque (sets complets des données, sinon ladder in-game)
+function moveShare(sp, mv) { const f = FULL[sp], i = D.mv.indexOf(mv), g = ingBySp[sp];
+  const a = f && i >= 0 && f.n >= 5 ? (f.mv.get(i) || 0) / f.n : null, b = g ? ((g.mv.find(x => x[0] === mv) || [])[1] || 0) / 100 : null;
+  return Math.max(a ?? 0, b ?? 0); }
+// menaces de l'équipe entière : usage + nombre de membres qu'elles mettent en danger (calc) + win rate (données)
+const teamThreats = mine => rankThreats(mine, mine);
+function renderCompl(el, mine0) {
+  if (CP.team !== curTeam.id) CP = { ...CP, team: curTeam.id, extra: [], removed: [], slot: null };
+  // emplacement à remplir : choisi, sinon le 1er vide, sinon le Pokémon sélectionné ; on analyse les 5 autres
+  const firstEmpty = curTeam.mons.findIndex(m => !(m && m.sp && spByKey[m.sp] != null));
+  const slot = CP.slot != null ? CP.slot : firstEmpty >= 0 ? firstEmpty : ACT;
+  const mine = curTeam.mons.map((m, j) => j === slot ? null : fighterSafe(m)).filter(Boolean);
+  if (!mine.length) { el.innerHTML = `<p class="hint">Ajoute au moins un Pokémon à ton équipe.</p>`; return; }
+  const cond = { ...CALC, crit: false }, weakT = teamTypeWeak(mine);
+  const auto = teamThreats(mine).filter(t => !CP.removed.includes(t.sp)).slice(0, CP.n);
+  const threats = [...auto, ...CP.extra.filter(sp => !auto.some(t => t.sp === sp)).map(sp => ({ sp, f: fighter(commonSet(sp)), manual: true }))].filter(t => t.f);
+  const mySp = new Set(mine.map(f => f.sp)), base = baseFilter();
+  // win rate avec l'équipe : équipes qui ont au moins 3 de tes Pokémon + le candidat
+  const pair = new Map(); for (let i = 0; i < NT; i++) { if (!base(T[i])) continue; const have = TSP[i].filter(x => mySp.has(x)).length; if (have < Math.min(3, mySp.size)) continue;
+    for (const x of TSP[i]) { if (mySp.has(x)) continue; const r = pair.get(x) || pair.set(x, [0, 0, 0]).get(x); r[0]++; r[1] += TW[i]; r[2] += TL[i]; } }
+  const megaUsed = mine.some(f => f.mega);
+  const pool = [...new Set([...metaList(90).map(x => x.sp), ...ING.slice(0, 90).map(m => m.s)])].filter(sp => !mySp.has(sp));
+  const cands = pool.map(sp => {
+    const share = CP.req.map(mv => moveShare(sp, mv)); if (share.some(v => v < 0.08)) return null;
+    const st = megaUsed ? noMegaSet(sp) : commonSet(sp), mv = st.moves.slice();
+    CP.req.forEach(r => { if (!mv.includes(r)) { const k = mv.findIndex(x => !x || !CP.req.includes(x) && isStatusMv(x)) ; const j = k >= 0 ? k : mv.map((x, i) => [x, i]).filter(([x]) => !CP.req.includes(x)).pop()?.[1]; if (j != null) mv[j] = r; } });
+    const f = fighter({ ...st, moves: mv }); if (!f) return null;
+    const cells = threats.map(t => { const tk = bestHit(t.f, f, cond).best, dl = bestHit(f, t.f, cond).best;
+      return { take: tk ? tk.pmax : 0, takeMin: tk ? tk.pmin : 0, deal: dl ? dl.pmax : 0, dealMin: dl ? dl.pmin : 0, faster: speedOf(f) > speedOf(t.f) }; });
+    const checks = cells.filter(c => c.take < 100 && (c.deal >= 50 || c.dealMin >= 100)).length, nS = cells.filter(c => c.take < 100).length;
+    const tank = cells.reduce((a, c) => a + Math.max(0, 1 - c.take / 100), 0) / Math.max(1, cells.length);
+    const cover = weakT.filter(w => (ABIL_IMMUNE[f.ability] === w.t ? 0 : eff(w.t, f.types)) < 1);
+    const pr = pair.get(sp) || [0, 0, 0], adj = (pr[1] + 5) / (pr[1] + pr[2] + 10);
+    const score = .4 * checks / Math.max(1, cells.length) + .2 * cover.length / Math.max(1, weakT.length) + .25 * tank + .15 * Math.max(0, Math.min(1, (adj - .4) / .2));
+    return { sp, f, cells, checks, nS, tank, cover, pr, adj, share, score }; }).filter(Boolean)
+    .filter(c => c.nS >= Math.ceil(CP.tank * c.cells.length));
+  const key = { score: c => c.score, checks: c => c.checks + c.score / 10, tank: c => c.tank, cover: c => c.cover.length + c.score / 10, wr: c => c.pr[0] >= 20 ? c.adj : -1 }[CP.sort];
+  cands.sort((a, b) => key(b) - key(a));
+  const th = (k, lbl, tip) => `<th class="num" style="cursor:pointer" data-csort="${k}" title="${tip} · clic pour trier">${lbl}${CP.sort === k ? " ↓" : ""}</th>`;
+  const slotName = j => { const m = curTeam.mons[j]; return m && m.sp && spByKey[m.sp] != null ? SPN[spByKey[m.sp]] : "vide"; };
+  el.innerHTML = `<div class="row" style="margin-bottom:4px"><b style="font:700 14px var(--px)">🧩 Compléter : ${mine.map(f => esc(f.mega || f.name)).join(" · ")}</b>
+      <label class="f">emplacement à remplir <select id="cp-slot">${curTeam.mons.map((m, j) => `<option value="${j}" ${j === slot ? "selected" : ""}>${j + 1}. ${esc(slotName(j))}</option>`).join("")}</select></label></div>
+    <p class="hint" style="margin-top:0">Le Pokémon qui comble les trous de ton équipe : il <b>encaisse et frappe</b> les menaces de l'équipe, <b>résiste</b> à ses faiblesses de type, et joue le <b>rôle demandé</b>.</p>
+    <div style="margin:4px 0"><b>Faiblesses de type</b> <span class="mute" style="font-size:12px">(au moins 2 membres faibles, plus de faibles que de résistants)</span><div>${weakT.map(w => `${typeBadge(w.t)}<span class="mute" style="font-size:11px;margin-right:6px">×${w.weak}</span>`).join("") || `<span class="mute">aucune nette</span>`}</div></div>
+    <div class="row" style="margin:8px 0 2px"><b>Menaces de l'équipe</b>
+      ${kSel("cp-k")}
+      <label class="f">Nombre <select id="cp-n">${[6, 8, 10, 12].map(n => `<option ${n === CP.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+    <div>${threats.map(t => `<span class="pt-thr" title="${t.manual ? "ajoutée à la main" : `met ${t.hurt} membre(s) à plus de 60 %, en 1HKO ${t.ko}${t.wr ? ` · ton WR ${t.wr.wr.toFixed(0)}% (${t.wr.g})` : ""}`}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'">${esc(t.f.mega || SPN[t.sp])}<span class="mute" style="font-size:11px">${t.manual ? "ajoutée" : `${t.ko ? "1HKO " + t.ko : "frappe " + t.hurt} · usage ${t.usePct.toFixed(0)}%`}</span><button data-crm="${t.sp}">×</button></span>`).join("")}
+      <input id="cp-add" placeholder="+ menace…" style="width:130px"></div>
+    <div class="row" style="margin:10px 0 4px"><b>Rôle demandé</b> ${CP.req.map(m => `<span class="chip mvc" style="background:${mvColor(m)};color:#fff">${esc(m)}<button data-creq="${esc(m)}">×</button></span>`).join("")}
+      <input id="cp-req" placeholder="+ attaque obligatoire…" style="width:170px">
+      <label class="f">Encaisse au moins <select id="cp-tank">${[[0, "peu importe"], [.5, "la moitié"], [.75, "les 3/4"], [1, "toutes"]].map(([v, t]) => `<option value="${v}" ${v === CP.tank ? "selected" : ""}>${t}</option>`).join("")}</select> des menaces</label>
+      <label class="f">Afficher <select id="cp-lim">${[12, 25, 50].map(n => `<option ${n === CP.lim ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+    <p class="hint" style="margin:0 0 6px">Un Pokémon n'est proposé que si au moins 8 % de ses sets jouent ${CP.req.map(esc).join(" + ") || "—"}. Il est testé avec son set habituel, ces attaques ajoutées${megaUsed ? ", sans Méga (ton équipe a déjà la sienne)" : ""}. Check = il encaisse la menace <b>et</b> lui met au moins 50 %.</p>
+    ${cands.length ? `<div style="overflow:auto"><table class="pt-tbl"><thead><tr><th></th><th>Pokémon</th>${threats.map(t => `<th style="text-align:center;font-size:10px">${spr(t.sp)}</th>`).join("")}
+      ${th("checks", "Checks", "menaces qu'il encaisse et frappe")}${th("tank", "🛡", "encaissement moyen")}${th("cover", "Types", "faiblesses de type de l'équipe qu'il résiste")}${th("wr", "WR équipe", "win rate des équipes avec au moins 3 de tes Pokémon + lui (20 parties min.)")}${th("score", "Score", "40 % checks, 25 % encaissement, 20 % types, 15 % win rate")}</tr></thead>
+      <tbody>${cands.slice(0, CP.lim).map(c => `<tr><td><button class="addbtn" data-cadd="${c.sp}" title="Mettre ${esc(SPN[c.sp])} en ${slot + 1} avec un set ${esc(CP.req.join(" + "))} adapté à ton équipe">+</button></td>
+        <td>${mon(c.sp)}<div class="mute" style="font-size:10.5px">${CP.req.map((m, i) => `${esc(m)} ${Math.round(c.share[i] * 100)}%`).join(" · ")}</div></td>
+        ${c.cells.map(x => `<td style="text-align:center;white-space:nowrap">${ptIcon(x)}</td>`).join("")}
+        <td class="num"><b>${c.checks}</b>/${c.cells.length}</td><td class="num">${Math.round(c.tank * 100)}</td>
+        <td style="white-space:nowrap">${c.cover.map(w => typeBadge(w.t)).join("") || `<span class="mute">–</span>`}</td>
+        <td class="num">${c.pr[0] ? fmtWr(pct(c.pr[1], c.pr[1] + c.pr[2])) + ` <span class="mute" style="font-size:11px">(${c.pr[0]})</span>` : `<span class="mute">–</span>`}</td><td class="num">${Math.round(c.score * 100)}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="hint">Aucun Pokémon ne remplit toutes les conditions. Retire une attaque obligatoire ou baisse « encaisse au moins ».</p>`}`;
+  $$("[data-csort]").forEach(h => h.onclick = () => { CP.sort = h.dataset.csort; renderTab(); });
+  $("#cp-slot").onchange = e => { CP.slot = +e.target.value; renderTab(); };
+  $$("[data-crm]").forEach(b => b.onclick = () => { const sp = +b.dataset.crm; CP.removed.push(sp); CP.extra = CP.extra.filter(x => x !== sp); renderTab(); });
+  $$("[data-creq]").forEach(b => b.onclick = () => { CP.req = CP.req.filter(x => x !== b.dataset.creq); renderTab(); });
+  attachSpeciesPicker($("#cp-add"), v => { const sp = findSp(v); if (sp != null) { CP.extra.push(sp); CP.removed = CP.removed.filter(x => x !== sp); } renderTab(); });
+  const rq = $("#cp-req"); rq.addEventListener("focus", () => openPicker(rq, q => { const r = moveRows(null, q); return { rows: r, html: movePickerHtml }; }, v => { if (!CP.req.includes(v) && CP.req.length < 4) CP.req.push(v); renderTab(); }));
+  bindK("cp-k"); $("#cp-n").onchange = e => { CP.n = +e.target.value; renderTab(); };
+  $("#cp-tank").onchange = e => { CP.tank = +e.target.value; renderTab(); }; $("#cp-lim").onchange = e => { CP.lim = +e.target.value; renderTab(); };
+  $$("[data-cadd]").forEach(b => b.onclick = () => { const sp = +b.dataset.cadd, r = fitSet(sp, CP.req.slice(), mine.slice(0, 1).map(f => ({ sp: f.sp, mv: [] })), curTeam.mons.filter((m, k) => k !== slot && m && m.item).map(m => m.item));
+    if (megaUsed && isMegaStone(r.set.item)) { const alt = noMegaSet(sp); r.set.item = curTeam.mons.some(m => m.item === alt.item) ? "" : alt.item; }
+    curTeam.mons[slot] = r.set; saveTeam(curTeam); ACT = slot; CP.slot = slot; renderEditor(); setTimeout(() => { const nn = document.querySelector(`.slot[data-j='${slot}'] .fit-note`); if (nn) nn.textContent = r.note; }, 50); });
+}
 // ---------- 🎯 Objectifs : spread sur mesure (1HKO X, encaisser Y, plus rapide que Z, avec tel objet)
 let GOALS = {};  // par équipe + emplacement : { ko:[sp], tank:[sp], fast:[sp], item:"cur"|"auto"|nom, nature:"auto"|nom, rest:"bulk"|"atk"|"spe", tw:false }
 const goalKey = () => curTeam.id + "|" + ACT;
@@ -2037,7 +2199,7 @@ function solveGoals(me, G, cond) {
   const stab = me.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && me.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const items = G.item === "cur" ? [set0.item || ""] : G.item !== "auto" ? [G.item]
-    : stone ? [set0.item] : [...new Set([set0.item || "", "Sitrus Berry", "Leftovers", "Life Orb", "Expert Belt", typeItem, status ? null : "Choice Band", status ? null : "Choice Specs", status ? null : "Assault Vest", me.nfe ? "Eviolite" : null].filter(x => x != null && (x === "" || x === set0.item || ITEMSET.has(x))))];
+    : stone ? [set0.item] : [...new Set([set0.item || "", "Sitrus Berry", "Leftovers", ...resistBerriesFor(me, TK), "Life Orb", "Expert Belt", typeItem, status ? null : "Choice Band", status ? null : "Choice Specs", status ? null : "Assault Vest", me.nfe ? "Eviolite" : null].filter(x => x != null && (x === "" || x === set0.item || ITEMSET.has(x))))];
   // natures « sensées » : jamais de + sur une stat d'attaque inutilisée (ex. +Atq sur un Gengar spécial),
   // et le − de préférence sur cette stat inutilisée
   const cats = me.moves.map(m => (MVI[m] || [])[1]), usesPhys = cats.includes("Physical"), usesSpec = cats.includes("Special");
@@ -2050,10 +2212,10 @@ function solveGoals(me, G, cond) {
   const cache = new Map(), mk = (item, nat, spv) => fighter({ ...set0, item, nature: nat, spv });
   // dégâts max reçus d'une menace selon la stat défensive (cache par valeur de stat)
   const takeMax = (t, item, nat, k, v) => { const f = mk(item, nat, k === 2 ? [0, 0, v, 0, 0, 0] : [0, 0, 0, 0, v, 0]), key = `T|${t.sp}|${item}|${k}|${f.stats[k]}`;
-    if (cache.has(key)) return cache.get(key); let mx = 0, mv0 = "";
+    if (cache.has(key)) return cache.get(key); let mx = 0, mv0 = "", ty = null, ef = 1;
     for (const mv of t.f.moves) { const m = MVI[mv]; if (!m || m[1] === "Status") continue; const useDef = m[1] === "Physical" || ["Psyshock", "Psystrike", "Secret Sword"].includes(mv);
-      if ((k === 2) !== useDef) continue; const d = damage(t.f, f, mv, cond); if (d && !d.imm && d.max > mx) { mx = d.max; mv0 = mv; } }
-    const r = [mx, mv0]; cache.set(key, r); return r; };
+      if ((k === 2) !== useDef) continue; const d = damage(t.f, f, mv, cond); if (d && !d.imm && d.max > mx) { mx = d.max; mv0 = mv; ty = d.type; ef = d.eff; } }
+    const r = [mx, mv0, ty, ef]; cache.set(key, r); return r; };
   // dégâts min infligés selon la stat offensive
   const dealMin = (t, item, nat, k, v) => { const spv = [0, 0, 0, 0, 0, 0]; spv[k] = v; const f = mk(item, nat, spv), key = `D|${t.sp}|${item}|${k}|${f.stats[k]}`;
     if (cache.has(key)) return cache.get(key); let best = null;
@@ -2078,13 +2240,15 @@ function solveGoals(me, G, cond) {
     // encaisser : min PV + Déf + Déf. Spé
     const hpOf = h => mk(item, nat, [h, 0, 0, 0, 0, 0]).stats[0];
     const ok = TK.map(x => x);  // menaces encaissables à 32 partout
-    const surv = (t, h, d, sd) => { const H = hpOf(h); return takeMax(t, item, nat, 2, d)[0] < H && takeMax(t, item, nat, 4, sd)[0] < H; };
+    // encaisser N coups de suite (pire roll), avec les soins / dégâts de fin de tour et la baie
+    const res = residualOf(me, item, G), okH = (H, r) => hitsOK(H, r, G.turns || 1, res, item);
+    const surv = (t, h, d, sd) => { const H = hpOf(h); return okH(H, takeMax(t, item, nat, 2, d)) && okH(H, takeMax(t, item, nat, 4, sd)); };
     TK.forEach(x => { if (!surv(x, 32, 32, 32)) fails.push(["tank", x.sp]); });
     const tk = TK.filter(x => !fails.some(f => f[0] === "tank" && f[1] === x.sp));
     let bestT = null;
     for (let h = 0; h <= 32; h++) { const H = hpOf(h);
-      let d = 0; while (d <= 32 && !tk.every(x => takeMax(x, item, nat, 2, d)[0] < H)) d++;
-      let sd = 0; while (sd <= 32 && !tk.every(x => takeMax(x, item, nat, 4, sd)[0] < H)) sd++;
+      let d = 0; while (d <= 32 && !tk.every(x => okH(H, takeMax(x, item, nat, 2, d)))) d++;
+      let sd = 0; while (sd <= 32 && !tk.every(x => okH(H, takeMax(x, item, nat, 4, sd)))) sd++;
       if (d > 32 || sd > 32) continue; if (!bestT || h + d + sd < bestT.h + bestT.d + bestT.sd) bestT = { h, d, sd }; }
     if (!bestT) { bestT = { h: 0, d: 0, sd: 0 }; tk.forEach(x => fails.push(["tank", x.sp])); }
     const spv = [bestT.h, bestKO.a, bestT.d, bestKO.s, bestT.sd, spe], used = spv.reduce((a, b) => a + b, 0);
@@ -2110,6 +2274,9 @@ function renderGoals(el, mine) {
     <p class="hint" style="margin-top:0">Dis ce que tu veux : l'outil cherche la nature, l'objet et le plus petit spread qui remplit tout (sets adverses = les plus joués, pire roll, sans critique, conditions de l'onglet Calc).</p>
     ${chips("ko", "⚔ Doit 1HKO", "à coup sûr, même au plus petit roll")}
     ${chips("tank", "🛡 Doit encaisser", "la meilleure attaque de chacun, au pire roll")}
+    <div class="row" style="margin:-2px 0 4px"><label class="f">pendant <select id="g-turns">${[[1, "1 coup (anti-1HKO)"], [2, "2 coups de suite"], [3, "3 coups de suite (Perish)"], [4, "4 coups de suite"]].map(([v, t]) => `<option value="${v}" ${v === (G.turns || 1) ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="f">fin de tour <select id="g-resid"><option value="auto" ${G.resid !== "none" ? "selected" : ""}>auto (Restes, Champ Herbu, sable de l'équipe)</option><option value="none" ${G.resid === "none" ? "selected" : ""}>ignorer</option></select></label>
+      <span class="mute" style="font-size:12px">${(() => { const r = residualOf(me, cur.item, G); return r.lbl.length ? "avec l'objet actuel : " + r.lbl.join(", ") : ""; })()} · Baie Sitrus et baies de résistance comptées</span></div>
     ${chips("fast", "⏱ Doit être plus rapide que", "leur set le plus joué (Mouchoir compris)")}
     <div class="row" style="margin:4px 0 8px">
       <button class="btn ghost sm" id="g-fill-thr">+ ses 6 pires menaces dans 🛡</button>
@@ -2124,7 +2291,9 @@ function renderGoals(el, mine) {
     const nm = sp => esc(SPN[sp]);
     res.innerHTML = R.sols.map((x, k) => { const f = fighter({ ...me.set, item: x.item, nature: x.nat, spv: x.spv });
       const lines = [...R.KO.map(t => { const b = bestHit(f, t.f, cond).best; const ok = b && b.min >= b.hp; return `<div>⚔ ${nm(t.sp)} : ${b ? `${esc(b.move)} <b class="${ok ? "good" : "bad"}">${b.pmin.toFixed(0)}–${b.pmax.toFixed(0)}%</b> ${ok ? "✓ 1HKO" : "✗"}` : "✗ rien"}</div>`; }),
-        ...R.TK.map(t => { const b = bestHit(t.f, f, cond).best; const ok = !b || b.max < b.hp; return `<div>🛡 ${nm(t.sp)} : ${b ? `${esc(b.move)} <b class="${ok ? "good" : "bad"}">${b.pmin.toFixed(0)}–${b.pmax.toFixed(0)}%</b> ${ok ? "✓ tient" : "✗"}` : "ne peut rien"}</div>`; }),
+        ...R.TK.map(t => { const b = bestHit(t.f, f, cond).best, n = G.turns || 1; if (!b) return `<div>🛡 ${nm(t.sp)} : ne peut rien</div>`;
+          const tr = {}, ok = hitsOK(f.stats[0], [b.max, b.move, b.type, b.eff], n, residualOf(me, x.item, G), x.item, tr);
+          return `<div>🛡 ${nm(t.sp)} : ${esc(b.move)} <b class="${ok ? "good" : "bad"}">${b.pmin.toFixed(0)}–${b.pmax.toFixed(0)}%</b>${n > 1 ? ` ×${n}` : ""} ${ok ? `✓ tient${n > 1 ? ` (reste ${Math.max(0, Math.round(100 * tr.left / f.stats[0]))} %)` : ""}` : (() => { let k = 0; while (k < n && hitsOK(f.stats[0], [b.max, b.move, b.type, b.eff], k + 1, residualOf(me, x.item, G), x.item)) k++; return `✗ <span class="mute">(tient ${k} coup${k > 1 ? "s" : ""})</span>`; })()}</div>`; }),
         ...R.FS.map(t => { const a = speedOf(f, G.tw), o = speedOf(t.f); return `<div>⏱ ${nm(t.sp)} : <b class="${a > o ? "good" : "bad"}">${a} vs ${o}</b> ${a > o ? "✓" : "✗"}</div>`; })];
       return `<div class="pt-sp ${k === 0 && !x.fails.length && !x.over ? "best" : ""}"><div class="row" style="justify-content:space-between"><span><b>${esc(x.item || "sans objet")}</b> · ${esc(x.nat)} ${natLbl(x.nat)} · <b style="font:700 13px var(--num)">${x.spv.map((v, i) => v ? v + " " + SP_LBL[i] : "").filter(Boolean).join(" / ")}</b></span>
         <span>${x.over ? `<span class="bad">objectifs trop coûteux ensemble (${x.used} SP sur 66)</span>` : x.fails.length ? `<span class="bad">${x.fails.length} objectif${x.fails.length > 1 ? "s" : ""} impossible${x.fails.length > 1 ? "s" : ""}</span>` : `<span class="good">✓ tout est rempli</span> <span class="mute">· ${x.rest ?? 0} SP libres répartis</span>`}</span></div>
@@ -2138,7 +2307,8 @@ function renderGoals(el, mine) {
   $$("[data-grm]").forEach(b => b.onclick = () => { const [k, sp] = b.dataset.grm.split("|"); G[k] = G[k].filter(x => x !== +sp); renderTab(); });
   $("#g-fill-thr").onclick = () => { partnerThreats([me], mine).slice(0, 6).forEach(t => { if (!G.tank.includes(t.sp)) G.tank.push(t.sp); }); renderTab(); };
   $("#g-item").onchange = e => { G.item = e.target.value; renderTab(); }; $("#g-nat").onchange = e => { G.nature = e.target.value; renderTab(); };
-  $("#g-rest").onchange = e => { G.rest = e.target.value; renderTab(); }; $("#g-tw").onchange = e => { G.tw = e.target.checked; renderTab(); };
+  $("#g-rest").onchange = e => { G.rest = e.target.value; renderTab(); };
+  $("#g-turns").onchange = e => { G.turns = +e.target.value; renderTab(); }; $("#g-resid").onchange = e => { G.resid = e.target.value; renderTab(); }; $("#g-tw").onchange = e => { G.tw = e.target.checked; renderTab(); };
 }
 const fighterSafe = m => m && m.sp && spByKey[m.sp] != null ? fighter(m) : null;
 let TSPD = { tw: false, tr: false, n: 25 };
@@ -2162,13 +2332,9 @@ function teamThreatList(mine, n) {
     const mode = autoMode(sel), base = baseFilter(), M = []; for (let i = 0; i < NT; i++) if (base(T[i]) && matchSel(T[i], sel, mode)) M.push(i);
     let w = 0, l = 0; M.forEach(i => { w += TW[i]; l += TL[i]; });
     const mineSp = new Set(sel.map(s => s.sp));
-    const baseWr = pct(w, w + l) ?? 50, U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c)), wu = (CALC.wUse ?? 40) / 100;
-    // score = wu × usage (part des équipes, relative au plus joué) + (1 − wu) × menace (écart à ton win rate moyen, ±15 pts = 0 ou 1)
-    const rows = threatRows(M, baseWr, 1, 10).filter(r => !mineSp.has(r.k)).map(r => {
-      const use = (U.c[r.k] || 0) / maxU, thr = Math.max(0, Math.min(1, (baseWr - r.adj) / 30 + 0.5));
-      return { ...r, use, thr, score: wu * use + (1 - wu) * thr }; }).sort((a, b) => b.score - a.score);
-    if (rows.length >= 3) return { list: rows.slice(0, n).map(r => ({ sp: r.k, note: `ton WR ${r.wr.toFixed(0)}% (${r.g}) · usage ${(100 * (U.c[r.k] || 0) / U.n).toFixed(1)}%` })),
-      info: `Les ${n} adversaires classés à ${Math.round(wu * 100)} % sur l'usage et ${Math.round((1 - wu) * 100)} % sur la menace (win rate des équipes proches de la tienne contre eux : ${mode === "all" ? "les " + sel.length : "au moins " + mode} Pokémon en commun, ${M.length} équipes).` };
+    const rows = rankThreats(mine, mine);
+    if (rows.length >= 3) return { list: rows.slice(0, n).map(r => ({ sp: r.sp, note: `${r.why.join(" · ")} · usage ${r.usePct.toFixed(1)}%` })),
+      info: `Les ${n} adversaires les plus importants pour ton équipe : score = danger × fréquence^${RANK_K} (danger = 45 % calc, 35 % ton win rate contre eux, 20 % faiblesses de type).` };
   }
   return { list: ING.slice(0, n).map(m => ({ sp: m.s, note: `#${m.r} ladder` })), info: `Les ${n} Pokémon les plus joués au ladder in-game.` };
 }
@@ -2188,7 +2354,7 @@ function renderCalc(el, mine) {
       <label class="f"><input type="checkbox" id="cc-scr" ${CALC.screens ? "checked" : ""}> Écran / Mur Lumière</label>
       <label class="f">Alliés K.O. <select id="cc-ko">${[0, 1, 2, 3].map(n => `<option ${n === CALC.fainted ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="f">Adversaires <select id="cc-n">${[8, 12, 20, 30, 40].map(n => `<option ${n === CALC.n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label class="f" title="Comment choisir les adversaires : les plus joués, les plus dangereux pour ton équipe, ou un mélange">Priorité <select id="cc-wu">${[[0, "menaces seulement"], [25, "25 % usage / 75 % menace"], [40, "40 % usage / 60 % menace"], [50, "50 / 50"], [60, "60 % usage / 40 % menace"], [100, "usage seulement"]].map(([v, t]) => `<option value="${v}" ${v === (CALC.wUse ?? 40) ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
+      ${kSel("cc-k")}</div>
     <p class="hint">${esc(th.info)} Leurs sets : le plus joué au ladder in-game. Chaque case montre la meilleure attaque, la fourchette de dégâts en % des PV et le nombre de coups pour KO (<span class="ko ko1">1</span> = 1HKO garanti, <span class="ko ko1p">1 · x%</span> = chance de 1HKO). Survole une case pour voir toutes les attaques.</p>
     <div style="overflow:auto"><table class="calc"><thead><tr><th>${out ? "Toi ↓ / Eux →" : "Eux ↓ / Toi →"}</th>${(out ? opp.map(o => o.f) : mine).map(f => `<th>${fighterHead(f)}</th>`).join("")}</tr></thead>
     <tbody>${(out ? mine : opp.map(o => o.f)).map(a => `<tr><td class="rowh">${fighterHead(a)}</td>${(out ? opp.map(o => o.f) : mine).map(d => calcCell(a, d, cond)).join("")}</tr>`).join("")}</tbody></table></div>
@@ -2199,7 +2365,7 @@ function renderCalc(el, mine) {
   [["#cc-spread", "spread"], ["#cc-hh", "helping"], ["#cc-crit", "crit"], ["#cc-scr", "screens"]].forEach(([id, k]) => $(id).onchange = e => { CALC[k] = e.target.checked; renderTab(); });
   $("#cc-ko").onchange = e => { CALC.fainted = +e.target.value; renderTab(); };
   $("#cc-n").onchange = e => { CALC.n = +e.target.value; renderTab(); };
-  $("#cc-wu").onchange = e => { CALC.wUse = +e.target.value; renderTab(); };
+  bindK("cc-k");
 }
 // ---------- Leads (replays Showdown : seule source qui indique qui ouvre le combat)
 const leadsOf = i => T[i][5].filter(m => m[6] & 1).map(m => m[0]);
