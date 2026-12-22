@@ -1897,8 +1897,10 @@ function renderAside() {
   const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
   const okIt = x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x));
-  const defItems = forced ? [forced] : [...new Set([f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null].filter(okIt))];
-  const offItems = forced ? [forced] : [...new Set([f.set.item || "", ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
+  // une Méga garde sa pierre ; pas de Veste de Combat / objet Choix avec des capacités de statut (Perish Song, Protect…)
+  const keepStone = isMegaStone(f.set.item), status = f.moves.some(m => (MVI[m] || [])[1] === "Status");
+  const defItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"].filter(okIt))];
+  const offItems = forced ? [forced] : keepStone ? [f.set.item] : [...new Set([f.set.item || "", status ? null : ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", typeItem].filter(okIt))];
   const list = [{ lbl: refLabel, pl: { item: f.set.item || "", nat: f.set.nature || "Serious", spv: (f.set.spv || [0, 0, 0, 0, 0, 0]).slice() } }, ...(PT.cmp.extra || [])];
   survivePlan(f, threats, cond, defItems, PT.cmp.reserve ? { reserve: f.set.spv || [0, 0, 0, 0, 0, 0], rest: "bulk" } : {}).slice(0, 2).forEach((pl, i) => list.push({ lbl: "🛡 " + "AB"[i], pl }));
   koPlan(f, threats, cond, offItems).slice(0, 2).forEach((pl, i) => list.push({ lbl: "⚔ " + "AB"[i], pl }));
@@ -1914,7 +1916,7 @@ function renderAside() {
       if (e.ms > e.os && r.ms <= r.os) g.push("dépasse " + nm(e.t)); if (e.ms <= e.os && r.ms > r.os) l.push("plus lent que " + nm(e.t)); });
     return `<div style="font-size:12px;margin:2px 0 8px"><b>${x.lbl}</b> vs ${refLabel.toLowerCase()} : ${g.length ? `<span class="good">+ ${g.join(", ")}</span>` : `<span class="mute">rien de gagné</span>`}${l.length ? ` · <span class="bad">− ${l.join(", ")}</span>` : ""} <span class="mute">(Vit ${ref.ev[0]?.ms} → ${x.ev[0]?.ms})</span></div>`; };
   el.innerHTML = `<div class="card c-teal" style="margin-top:12px"><h2>Comparer les sets · ${esc(f.mega || f.name)}</h2>${PT.cmp.note ? `<p class="hint" style="margin:0">${PT.cmp.note}</p>` : ""}
-    <p class="hint" style="margin-top:0">${refLabel === "Actuel" ? "Ton set actuel, le set habituel du méta," : "Son set habituel,"} les 2 meilleurs pour encaisser (🛡${PT.cmp.reserve ? ", en gardant ta Vitesse et tes SP d'attaque" : ""}) et les 2 meilleurs pour 1HKO (⚔), contre tes menaces. ${forced ? `Objet imposé : ${esc(forced)}.` : "Objets essayés automatiquement."}</p>
+    <p class="hint" style="margin-top:0">${refLabel === "Actuel" ? "Ton set actuel, le set habituel du méta," : "Son set habituel,"} les 2 meilleurs pour encaisser (🛡${PT.cmp.reserve ? ", en gardant ta Vitesse et tes SP d'attaque" : ""}) et les 2 meilleurs pour 1HKO (⚔), contre tes menaces. ${forced ? `Objet imposé : ${esc(forced)}.` : keepStone ? `Objet : ${esc(f.set.item)} gardé (sinon plus de Méga) ; seuls la nature et les SP changent.` : "Objets essayés automatiquement" + (status ? " (sans Veste de Combat ni objet Choix : ton set a des capacités de statut)." : ".")} Tous les sets gardent tes attaques : ${f.moves.map(esc).join(", ")}.</p>
     ${sets.map(x => `<div style="font-size:12px"><b>${x.lbl}</b> : ${short(x.pl)} · <span class="good">🛡 ${x.ev.filter(e => e.surv).length}</span> / <span class="good">⚔ ${x.ev.filter(e => e.ko).length}</span></div>`).join("")}
     <div style="overflow:auto;margin:8px 0"><table style="font-size:12px"><thead><tr><th>Menace</th>${sets.map(x => `<th style="text-align:center;padding:4px 2px" title="${short(x.pl)}">${x.lbl === "Habituel" ? "Hab." : x.lbl}</th>`).join("")}</tr></thead>
       <tbody>${threats.map((t, i) => `<tr><td style="white-space:nowrap;max-width:90px;overflow:hidden;text-overflow:ellipsis" title="${nm(t)}">${nm(t)}</td>${sets.map(x => `<td style="text-align:center;white-space:nowrap;padding:3px 1px">${cell(x.ev[i])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
@@ -1929,8 +1931,9 @@ function partnerDetail(c, threats, mine, cond) {
   const f = c.f, ai = atkIdxOf(f), goal = PT.goal || "def"; PT.cmp = { c, threats, cond };
   const stab = f.moves.map(m => MVI[m]).filter(m => m && m[1] !== "Status" && m[2] && f.types.includes(m[0])).map(m => m[0]);
   const typeItem = Object.keys(TYPE_BOOST_ITEM).find(k => TYPE_BOOST_ITEM[k] === stab[0] && ITEMSET.has(k));
-  const auto = goal === "def" ? [f.set.item || "", "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"]
-    : [f.set.item || "", ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", "Expert Belt", typeItem];
+  const status0 = f.moves.some(m => (MVI[m] || [])[1] === "Status"), stone0 = isMegaStone(f.set.item);
+  const auto = stone0 ? [f.set.item] : goal === "def" ? [f.set.item || "", status0 ? null : "Assault Vest", f.nfe ? "Eviolite" : null, "Sitrus Berry"]
+    : [f.set.item || "", status0 ? null : ai === 1 ? "Choice Band" : "Choice Specs", "Life Orb", "Expert Belt", typeItem];
   const items = PT.item ? [PT.item] : [...new Set(auto.filter(x => x != null && (x === "" || x === f.set.item || ITEMSET.has(x))))];
   const seen = new Set(), plans = (goal === "def" ? survivePlan(f, threats, cond, items) : koPlan(f, threats, cond, items))
     .filter(pl => { const k = pl.item + "|" + pl.cov.join(",") + "|" + pl.tot; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, PT.item ? 3 : 4); PT.plans = plans;
