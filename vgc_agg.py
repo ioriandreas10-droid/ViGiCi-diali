@@ -788,6 +788,20 @@ def sync_pokedex(con, api: Api):
                 log.info("[Attaques] %d attaques offensives avec drapeaux (contact, poing, son…).", len(flags))
         except Exception as e:
             log.warning("[Attaques] drapeaux indisponibles (%s).", e)
+    if _stale(con, "sd_itemspr", 7):
+        # icônes d'objets : numéro dans la planche itemicons-sheet.png de Showdown (16 icônes de 24 px par ligne)
+        try:
+            txt = api.get_text("/items.js") or ""
+            spr = {}
+            for part in re.split(r'[{,]\w+:\{name:"', txt)[1:]:  # une entrée par objet (les sous-objets type fling:{…} gênent un découpage par accolades)
+                name, k = part[:part.find('"')], re.search(r"\bspritenum:(\d+)", part)
+                if name and k:
+                    spr[name] = int(k.group(1))
+            if spr:
+                kv_put(con, "sd_itemspr", spr)
+                log.info("[Objets] %d icônes d'objets.", len(spr))
+        except Exception as e:
+            log.warning("[Objets] icônes indisponibles (%s).", e)
 
 
 # Formes Silph (nom, form) -> clé espèce style Showdown
@@ -982,7 +996,7 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         "rid": rids,
         "ingame": {"at": at.strftime("%Y-%m-%d %H:%M UTC") if at else None, "mons": ingame},
         "spt": [types.get(i) for i in range(len(sp_keys))], "sps": [stats.get(i) for i in range(len(sp_keys))],
-        "mvinfo": mvinfo, "mvf": mvflags or {}, "spw": weights, "spnfe": nfe, "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
+        "mvinfo": mvinfo, "mvf": mvflags or {}, "spw": weights, "spnfe": nfe, "itspr": (kv_get(con, "sd_itemspr")[1] or {}), "items": [[x.get("name"), x.get("desc")] for x in (silph_items or {}).get("items", [])],
         "meta": {"generated": utcnow().strftime("%Y-%m-%d %H:%M UTC"), "days": days or (utcnow() - since).days + 1,
                  "since": since.strftime("%Y-%m-%d"), "sdSince": sd_since.strftime("%Y-%m-%d"), "sdMinRating": sd_min_rating, "sdMinRatingNew": sd_min_rating_new if new_ts != float("inf") else None, "newReg": REGULATIONS[-1][1],
                  "maxDay": max((t[2] for t in teams), default=day(utcnow()))},
