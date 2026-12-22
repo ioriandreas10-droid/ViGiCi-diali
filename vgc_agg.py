@@ -762,13 +762,17 @@ def sync_pokedex(con, api: Api):
                 log.info("[Pokédex] %d espèces (types, stats de base, poids).", len(slim))
         except Exception as e:
             log.warning("[Pokédex] indisponible (%s).", e)
-    if _stale(con, "sd_moves", 7):
+    if _stale(con, "sd_moves2", 7):
         try:
             mv = api.get("/moves.json")
             if mv:
-                flags = {}
+                flags, status = {}, {}
                 for v in mv.values():
-                    if not isinstance(v, dict) or not v.get("name") or v.get("category") == "Status":
+                    if not isinstance(v, dict) or not v.get("name"):
+                        continue
+                    if v.get("category") == "Status":  # Silph ne liste pas les capacités de statut (Protect, Perish Song…)
+                        status[v["name"]] = [v.get("type"), v.get("accuracy") if v.get("accuracy") is not True else None,
+                                             v.get("priority") or 0, v.get("shortDesc") or v.get("desc") or ""]
                         continue
                     fl = v.get("flags") or {}
                     mask = sum(b for f, b in MOVE_FLAGS if fl.get(f))
@@ -779,6 +783,8 @@ def sync_pokedex(con, api: Api):
                     if mask or hi > 1:
                         flags[v["name"]] = [mask, lo, hi]
                 kv_put(con, "sd_moves", flags)
+                kv_put(con, "sd_moves_status", status)
+                kv_put(con, "sd_moves2", 1)
                 log.info("[Attaques] %d attaques offensives avec drapeaux (contact, poing, son…).", len(flags))
         except Exception as e:
             log.warning("[Attaques] drapeaux indisponibles (%s).", e)
@@ -836,6 +842,10 @@ class Dict:
         return self.idx[k]
 
 
+# forme déduite de l'objet quand la source ne précise pas la forme
+FORM_BY_ITEM = {("floette", "Floettite"): "floette-eternal"}
+
+
 def build_payload(con, days: int | None = None, all_formats: bool = False, since_s: str | None = None, sd_min_rating: int = 0,
                   sd_days: int | None = None, sd_unrated: bool = False, sd_min_rating_new: int = 1150) -> dict:
     since = utcnow() - timedelta(days=days) if days else since_date(since_s)
@@ -856,7 +866,9 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
         out = []
         for m in rows:
             mvs = json.loads(m["moves"] or "[]")
-            out.append([sp_idx(species_key(m["species_id"]), m["species"] or m["species_id"], sd_name=full_default is None),
+            k = species_key(m["species_id"])
+            k = FORM_BY_ITEM.get((k, m["item"]), k)  # ex. Limitless note parfois Floette-Eternal « floette »
+            out.append([sp_idx(k, m["species"] or m["species_id"], sd_name=full_default is None),
                         IT.add(m["item"]), AB.add(m["ability"]), NA.add(m["nature"]),
                         [MV.add(x) for x in mvs if x],
                         1 if full_default == 1 else int(m["full"]),
@@ -962,6 +974,9 @@ def build_payload(con, days: int | None = None, all_formats: bool = False, since
     mvinfo = {m["name"]: [m.get("mtype"), m.get("cat"), m.get("power"), m.get("acc"), m.get("pri"), m.get("desc"),
                           int(bool(m.get("spread")))]
               for m in silph_moves or [] if m.get("name")}
+    _, status_mv = kv_get(con, "sd_moves_status")
+    for name, (typ, acc, pri, desc) in (status_mv or {}).items():
+        mvinfo.setdefault(name, [typ, "Status", 0, acc, pri, desc, 0])
 
     return {
         "rid": rids,
