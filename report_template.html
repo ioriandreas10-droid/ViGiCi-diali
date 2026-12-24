@@ -172,6 +172,21 @@
   .pt-sp.best { border-color:#2fb36b; background:#f3fbf6; }
   .tstrip { display:grid; grid-template-columns:repeat(6, 1fr); gap:8px; margin:10px 0; }
   .tchip { border:2px solid var(--line); background:#fff; border-radius:12px; padding:6px 4px; display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; font:600 12.5px Inter, sans-serif; min-height:96px; justify-content:center; }
+  .rp-side { display:flex; gap:8px; align-items:center; margin:6px 0; } .rp-lbl { font:700 11px Inter; padding:2px 8px; border-radius:6px; color:#fff; } .rp-lbl.rp-me { background:#2f6fe0; } .rp-lbl.rp-op { background:#d23c31; }
+  b.rp-me { color:#2457b8; } b.rp-op { color:#b3261e; }
+  .rp-team { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:6px; flex:1; } .rp-mon { display:flex; flex-direction:column; align-items:center; gap:2px; border:1.5px solid var(--line); border-radius:10px; padding:4px; font-size:12px; text-align:center; background:#fff; } .rp-mon.off { opacity:.45; } .rp-mon small { font:500 10.5px Inter; color:var(--mute); }
+  .rp-spr { width:48px; height:48px; image-rendering:pixelated; vertical-align:middle; } .rp-spr.xs { width:30px; height:30px; margin:-6px -2px; } .rp-spr.ld { outline:2px solid #1e9e5a; border-radius:8px; background:#e9f8ef; }
+  .rp-rec { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; border:1.5px solid var(--line); border-radius:10px; padding:6px 8px; margin:6px 0; background:#fff; } .rp-rec.you { border-color:#2f6fe0; background:#f2f6ff; }
+  .rp-sc { margin-left:auto; font:700 15px var(--num); } .rp-whys { flex-basis:100%; display:flex; flex-wrap:wrap; gap:4px 10px; } .rp-why { font-size:11px; white-space:nowrap; } .rp-why i { font-style:normal; font-weight:600; margin-left:2px; }
+  .rp-note { font-size:12.5px; margin:6px 0; line-height:1.9; }
+  .rp-flag { font-size:12.5px; padding:5px 8px; border-radius:8px; margin:4px 0; background:#f3f5f8; } .rp-flag.s3 { background:#fdecea; } .rp-flag.s2 { background:#fff1e0; } .rp-flag.s1 { background:#fff9db; } .rp-flag.good { background:#e9f8ef; } .rp-flag.link { cursor:pointer; }
+  .rp-alts { margin-top:4px; padding:4px 8px; background:#fff; border-left:3px solid #1e9e5a; border-radius:6px; font-size:12px; } .rp-alts b { color:#1e7a46; }
+  .rp-turn { border-top:1px solid var(--line); padding:8px 0; transition:background .4s; } .rp-turn.flash { background:#fff4c2; }
+  .rp-th { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; } .rp-acts { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .rp-act { display:inline-flex; align-items:center; gap:4px; } .rp-hp { display:inline-block; width:46px; height:6px; background:#e6eaf0; border-radius:4px; overflow:hidden; } .rp-hp u { display:block; height:100%; } .rp-act small { font:600 10.5px var(--num); }
+  .rp-ev { font-size:12.5px; padding:2px 0; } .rp-ev .mv { font-size:10.5px; padding:1px 6px; }
+  .rp-calc { font:500 10.5px Inter; color:var(--mute); } .rp-calc.fort { color:#b3261e; font-weight:600; } .rp-calc.faible { color:#2457b8; font-weight:600; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; } @media (max-width: 900px) { .grid2 { grid-template-columns:1fr; } .rp-team { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
   .itag { display:inline-flex; align-items:center; gap:3px; font:600 10.5px Inter, sans-serif; color:#5a4a1a; background:#fff4d6; border:1px solid #f0d58c; border-radius:999px; padding:0 7px; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; line-height:17px; }
   .iico { display:inline-block; width:24px; height:24px; margin:-4px -1px -4px -5px; background:url(https://play.pokemonshowdown.com/sprites/itemicons-sheet.png) no-repeat; flex:none; image-rendering:pixelated; }
   .iico.emo { background:none; width:auto; height:auto; margin:0 1px 0 0; font-size:10.5px; }
@@ -290,6 +305,7 @@
       <button class="tile t-green" data-go="teams"><span class="ico" style="background:#1e9e5a">▦</span><span>Mes équipes<small>Créer, vitesses, calc, faiblesses</small></span></button>
       <button class="tile t-teal" data-act="new-team"><span class="ico" style="background:#14a3b0">+</span><span>Nouvelle équipe</span></button>
       <button class="tile t-purple" data-act="import-team"><span class="ico" style="background:#7a5af0">⇩</span><span>Importer un paste Showdown</span></button>
+      <button class="tile t-red" data-go="replay"><span class="ico" style="background:#e5484d">▶</span><span>Analyse de replay<small>Quoi amener, lead, erreurs</small></span></button>
     </div>
   </div>
   <div class="menu" data-menu>
@@ -317,6 +333,7 @@
         <button class="tile t-green" data-go="teams"><span class="ico" style="background:#1e9e5a">▦</span><span>Mes équipes</span></button>
         <button class="tile t-teal" data-act="new-team"><span class="ico" style="background:#14a3b0">+</span><span>Nouvelle équipe</span></button>
         <button class="tile t-purple" data-act="import-team"><span class="ico" style="background:#7a5af0">⇩</span><span>Importer un paste</span></button>
+        <button class="tile t-red" data-go="replay"><span class="ico" style="background:#e5484d">▶</span><span>Analyse de replay<small>Quoi amener, lead, erreurs</small></span></button>
       </div>
       <div class="cat">Données</div>
       <div class="tiles"><button class="tile t-yellow" data-go="sources"><span class="ico" style="background:#d4a514">≡</span><span>Sources<small id="home-src"></small></span></button></div>
@@ -442,6 +459,7 @@
   <div id="tm-editor"></div>
 </section>
 
+<section class="view" id="v-replay"></section>
 <section class="view" id="v-sources"></section>
 </main>
 <datalist id="dl-mons"></datalist>
@@ -576,8 +594,8 @@ const bars = (title, entries, label, opts = {}) => `<div>${title ? `<h3>${title}
 // =====================================================================
 // NAVIGATION
 // =====================================================================
-const VIEWS = ["home", "search", "poke", "speed", "teams", "sources"];
-const GROUP = { search: "meta", poke: "meta", speed: "meta", teams: "teams", sources: "data", home: null };
+const VIEWS = ["home", "search", "poke", "speed", "teams", "replay", "sources"];
+const GROUP = { search: "meta", poke: "meta", speed: "meta", teams: "teams", replay: "teams", sources: "data", home: null };
 // historique interne : chaque changement de vue ou de fiche est empilé (bouton « ← Retour » et bouton retour du téléphone)
 let CURV = "home", NAV = [], popFlag = false;
 function go(v, push = true, record = true) {
@@ -593,6 +611,7 @@ function go(v, push = true, record = true) {
   if (v === "search") { $("#filters-home").appendChild($("#filters")); $("#filters-note").style.display = "none"; }
   if (v === "teams") renderTeamList();
   if (v === "speed") renderSpeed();
+  if (v === "replay") renderReplay();
   if (v === "poke" && typeof renderFiche === "function" && ficheSp != null) renderFiche();
   closePicker(); window.scrollTo({ top: 0 });
 }
@@ -1964,7 +1983,7 @@ function renderPartner(el, mine) {
     <div class="vm-pick">${mine.map((f, j) => `<button data-mj="${j}" class="${PT.mains.includes(j) ? "on" : ""}"><img src="${sprite(f.sp)}" onerror="this.style.visibility='hidden'">${esc(f.mega || f.name)}${PT.mains.includes(j) ? " ★" : ""}</button>`).join("")}</div>
     <div class="row" style="margin:6px 0"><h3 style="margin:0">Menaces de ${mains.map(m => esc(m.mega || m.name)).join(" + ")}</h3>
       ${kSel("pt-k")}
-      <label class="f">Nombre <select id="pt-n">${[4, 5, 6, 8, 10].map(n => `<option ${n === PT.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+      <label class="f" title="« 0 » : aucune menace automatique, tu choisis les tiennes avec « + menace »">Menaces auto <select id="pt-n">${[0, 1, 2, 3, 4, 5, 6, 8, 10].map(n => `<option value="${n}" ${n === PT.n ? "selected" : ""}>${n || "0 (manuel)"}</option>`).join("")}</select></label></div>
     <div>${threats.map(t => `<span class="pt-thr" title="${esc(t.why.join(" · "))}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'"><span class="link" data-fiche="${t.sp}">${esc(t.f.mega || SPN[t.sp])}</span>${itemTag(t.f.item)}<span class="mute" style="font-size:11px">${esc(t.why[0] || "")}${t.usePct != null ? ` · usage ${t.usePct.toFixed(1)}%` : ""}</span><button data-rm="${t.sp}" title="retirer">×</button></span>`).join("") || `<span class="mute">Aucune menace nette trouvée avec ces filtres.</span>`}
       <input id="pt-add" placeholder="+ menace…" style="width:140px;margin-left:4px"></div>
     ${threats.length ? `<h3 style="margin-top:14px">Meilleurs partenaires contre ces menaces</h3>
@@ -2313,7 +2332,7 @@ function renderCompl(el, mine0) {
     <div style="margin:4px 0"><b>Faiblesses de type</b> <span class="mute" style="font-size:12px">(au moins 2 membres faibles, plus de faibles que de résistants)</span><div>${weakT.map(w => `${typeBadge(w.t)}<span class="mute" style="font-size:11px;margin-right:6px">×${w.weak}</span>`).join("") || `<span class="mute">aucune nette</span>`}</div></div>
     <div class="row" style="margin:8px 0 2px"><b>Menaces de l'équipe</b>
       ${kSel("cp-k")}
-      <label class="f">Nombre <select id="cp-n">${[6, 8, 10, 12].map(n => `<option ${n === CP.n ? "selected" : ""}>${n}</option>`).join("")}</select></label></div>
+      <label class="f" title="« 0 » : aucune menace automatique, tu choisis les tiennes avec « + menace »">Menaces auto <select id="cp-n">${[0, 1, 2, 3, 4, 6, 8, 10, 12].map(n => `<option value="${n}" ${n === CP.n ? "selected" : ""}>${n || "0 (manuel)"}</option>`).join("")}</select></label></div>
     <div>${threats.map(t => `<span class="pt-thr" title="${t.manual ? "ajoutée à la main" : `met ${t.hurt} membre(s) à plus de 60 %, en 1HKO ${t.ko}${t.wr ? ` · ton WR ${t.wr.wr.toFixed(0)}% (${t.wr.g})` : ""}`}"><img src="${sprite(t.sp)}" onerror="this.style.visibility='hidden'">${esc(t.f.mega || SPN[t.sp])}${itemTag(t.f.item)}<span class="mute" style="font-size:11px">${t.manual ? "ajoutée" : `${t.ko ? "1HKO " + t.ko : "frappe " + t.hurt} · usage ${t.usePct.toFixed(0)}%`}</span><button data-crm="${t.sp}">×</button></span>`).join("")}
       <input id="cp-add" placeholder="+ menace…" style="width:130px"></div>
     <div class="row" style="margin:10px 0 4px"><b>Rôle demandé</b> ${CP.req.map(m => `<span class="chip mvc" style="background:${mvColor(m)};color:#fff">${esc(m)}<button data-creq="${esc(m)}">×</button></span>`).join("")}
@@ -2716,6 +2735,457 @@ $("#dl-mons").innerHTML = SPN.map(n => `<option value="${esc(n)}">`).join("");
 attachMixedPicker($("#gsearch"), v => { $("#gsearch").value = ""; $("#gsearch").blur(); if (v.startsWith("mv:")) { openMove(v.slice(3)); return; } const i = findSp(v); if (i != null) openFiche(i); });
 renderHome(); renderSel(); run(); renderSources(); renderTeamList(); ghInitUi();
 if (POOL.length) { ficheSp = POOL[0]; renderPokeList(); renderFiche(); }
+// ======================= 🎬 Analyse de replay (log Showdown collé ou lien de replay) =======================
+const RP_STORE = "vgcagg.replays.v1";
+let RP = { raw: "", me: null, res: null, list: [] };
+try { RP.list = JSON.parse(localStorage.getItem(RP_STORE) || "[]"); } catch (e) { RP.list = []; }
+const RP_STAT = { "Attack": "atk", "Defense": "def", "Sp. Atk": "spa", "Sp. Def": "spd", "Speed": "spe", atk: "atk", def: "def", spa: "spa", spd: "spd", spe: "spe" };
+const RP_STAGE = { "fell": -1, "harshly fell": -2, "severely fell": -3, "rose": 1, "sharply rose": 2, "rose drastically": 3 };
+const RP_NODMG = new Set(["Protect", "Detect", "Perish Song", "Yawn", "Parting Shot", "Helping Hand", "Fake Out", "Follow Me", "Rage Powder", "Tailwind", "Trick Room", "Calm Mind", "Will-O-Wisp", "Thunder Wave", "Spore", "Encore", "Taunt", "Substitute", "Wide Guard", "Quick Guard", "Snarl"]);
+const rpDmg = mv => !!mv && !RP_NODMG.has(mv) && !!MVI[mv] && MVI[mv][1] !== "Status" && !!MVI[mv][2];
+const RP_ESCAPE = ["Parting Shot", "U-turn", "Volt Switch", "Flip Turn", "Teleport", "Baton Pass", "Chilly Reception", "Shed Tail"];
+function rpSp(name) { if (!name) return null; let n = String(name).trim(); let i = findSp(n); if (i != null) return i;
+  n = n.replace(/^Mega /, "").replace(/-(Mega(-[XYZ])?|Mega-\w+|M|F)$/i, ""); i = findSp(n); if (i != null) return i;
+  return findSp(n.split(/[- ]/)[0]); }
+
+// ---- format 1 : texte du replay tel qu'affiché par Showdown (« Go! Gengar!! », « The opposing … »)
+function rpParseText(txt) {
+  const L = txt.replace(/\r/g, "").split("\n").map(l => l.trim()).filter(Boolean);
+  const R = { names: { p1: "", p2: "" }, teams: { p1: [], p2: [] }, turns: [{ n: 0, ev: [] }], winner: null, rating: {}, fmt: "" };
+  const nick = { p1: {}, p2: {} }, teamsBy = {};
+  let cur = R.turns[0], mv = null, eff = null, crit = false, phase = "start", pendTeam = null, pendFmt = false;
+  const W = (opp, n) => { const side = opp ? "p2" : "p1"; n = n.trim(); const spn = nick[side][n] || n; return { side, sp: rpSp(spn), name: spn }; };
+  const push = e => { e.phase = phase; cur.ev.push(e); return e; };
+  for (let l of L) {
+    let m;
+    if (pendFmt) { R.fmt = l; pendFmt = false; continue; }
+    if (l === "Format:") { pendFmt = true; continue; }
+    if ((m = l.match(/^(.+)'s team:$/))) { pendTeam = m[1]; continue; }
+    if (pendTeam) { teamsBy[pendTeam] = l.split(" / ").map(s => s.trim()); pendTeam = null; continue; }
+    if ((m = l.match(/^Turn (\d+)$/))) { cur = { n: +m[1], ev: [] }; R.turns.push(cur); mv = null; phase = "start"; continue; }
+    if (l.startsWith("((")) {
+      if ((m = l.match(/^\(\((The opposing )?(.+?) lost ([\d.]+)% of its health!\)\)$/))) { const t = W(m[1], m[2]), pct = +m[3];
+        if (mv && phase === "act" && !(t.side === mv.side && t.name === mv.name)) mv.hits.push({ ...t, pct, eff, crit });
+        else push({ k: "dmg", ...t, pct }); eff = null; crit = false; }
+      continue; }
+    if (/^\(.*\)$/.test(l)) l = l.slice(1, -1);
+    if ((m = l.match(/^Go! (.+?)(?: \(([^()]+)\))?!+$/))) { const n = m[1]; if (!nick.p1[n]) nick.p1[n] = m[2] || n; mv = null; push({ k: "in", ...W(false, n), forced: phase === "end" || cur.n === 0 }); continue; }
+    if ((m = l.match(/^(.+?) sent out (.+?)(?: \(([^()]+)\))?!+$/))) { R.names.p2 = m[1]; const n = m[2]; if (!nick.p2[n]) nick.p2[n] = m[3] || n; mv = null; push({ k: "in", ...W(true, n), forced: phase === "end" || cur.n === 0 }); continue; }
+    if ((m = l.match(/^(.+), come back!$/))) { push({ k: "out", ...W(false, m[1]) }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) went back to (.+?)!$/))) { push({ k: "out", ...W(m[1], m[2]), pivot: true }); continue; }
+    if ((m = l.match(/^(.+?) withdrew (.+?)!$/))) { push({ k: "out", ...W(true, m[2]) }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) used (.+?)!+$/))) { phase = "act"; mv = push({ k: "move", ...W(m[1], m[2]), move: m[3], hits: [], prot: [], miss: [], imm: [] }); eff = null; crit = false; continue; }
+    if (/^A critical hit/.test(l)) { crit = true; continue; }
+    if (/^It's super effective/.test(l)) { eff = 2; continue; }
+    if (/^It's not very effective/.test(l)) { eff = 0.5; continue; }
+    if (/^It's mostly ineffective/.test(l)) { eff = 0.25; continue; }
+    if ((m = l.match(/^It doesn't affect (the opposing )?(.+?)\.*$/i))) { if (mv) mv.imm.push(W(m[1], m[2])); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) protected itself!$/))) { const t = W(m[1], m[2]); if (mv && mv.move !== "Protect" && mv.move !== "Detect") mv.prot.push(t); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) avoided the attack!$/))) { if (mv) mv.miss.push(W(m[1], m[2])); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) fainted!$/))) { push({ k: "faint", ...W(m[1], m[2]) }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) has Mega Evolved into (.+)!$/))) { push({ k: "mega", ...W(m[1], m[2]), into: m[3] }); continue; }
+    if ((m = l.match(/^\[(The opposing )?(.+?)'s (.+)\]$/))) { push({ k: "ability", ...W(m[1], m[2]), ab: m[3] }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?)'s (Attack|Defense|Sp\. Atk|Sp\. Def|Speed) (fell|harshly fell|severely fell|rose|sharply rose|rose drastically)!$/))) { push({ k: "boost", ...W(m[1], m[2]), st: RP_STAT[m[3]], n: RP_STAGE[m[4]] }); continue; }
+    if (/^A sandstorm kicked up/.test(l)) { push({ k: "wx", w: "sand" }); continue; }
+    if (/^It started to rain|^It's raining/.test(l)) { push({ k: "wx", w: "rain" }); continue; }
+    if (/^The sunlight turned harsh|^The sunlight is strong/.test(l)) { push({ k: "wx", w: "sun" }); continue; }
+    if (/^It started to snow|^It started to hail/.test(l)) { push({ k: "wx", w: "snow" }); continue; }
+    if (/^The sandstorm subsided|^The rain stopped|^The harsh sunlight faded|^The snow stopped|^The hail stopped/.test(l)) { push({ k: "wx", w: "" }); continue; }
+    if (/^The sandstorm is raging|^Rain continues to fall|^The sunlight is strong|^Snow continues to fall/.test(l)) { phase = "end"; mv = null; continue; }
+    if (/^Grass grew to cover the battlefield/.test(l)) { push({ k: "ter", t: "grassy" }); continue; }
+    if (/^An electric current ran across/.test(l)) { push({ k: "ter", t: "electric" }); continue; }
+    if (/^Mist swirled around/.test(l)) { push({ k: "ter", t: "misty" }); continue; }
+    if (/^The battlefield got weird/.test(l)) { push({ k: "ter", t: "psychic" }); continue; }
+    if (/^The (grass|electricity|mist|weirdness) disappeared/.test(l)) { push({ k: "ter", t: "" }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) is buffeted by the (sandstorm|hail)!$/))) { phase = "end"; mv = null; push({ k: "dmg", ...W(m[1], m[2]), pct: 6.25, res: true }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) restored a little HP using its Leftovers!$/))) { phase = "end"; push({ k: "heal", ...W(m[1], m[2]), pct: 6.25 }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?)'s HP was restored\.$/))) { phase = "end"; mv = null; push({ k: "heal", ...W(m[1], m[2]), pct: 6.25 }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) restored HP using its (.+?)!$/))) { push({ k: "heal", ...W(m[1], m[2]), pct: /Sitrus/.test(m[3]) ? 25 : 33 }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) ate its (.+?)!$/))) { push({ k: "item", ...W(m[1], m[2]), item: m[3], used: true }); continue; }
+    if ((m = l.match(/^.+? knocked off (the opposing )?(.+?)'s (.+?)!$/i))) { push({ k: "item", ...W(m[1], m[2]), item: m[3], used: true }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) is ready to help (the opposing )?(.+?)!$/i))) { push({ k: "hh", ...W(m[3], m[4]) }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) grew drowsy!$/))) { push({ k: "status", ...W(m[1], m[2]), s: "yawn" }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) fell asleep!$/))) { push({ k: "status", ...W(m[1], m[2]), s: "slp" }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) woke up!$/))) { push({ k: "status", ...W(m[1], m[2]), s: "" }); continue; }
+    if ((m = l.match(/^(The opposing )?(.+?) (flinched and couldn't move|is fast asleep)/))) { push({ k: "cant", ...W(m[1], m[2]), why: /flinch/.test(m[3]) ? "flinch" : "slp" }); continue; }
+    if (/^All Pok.mon that heard the song will faint/.test(l)) { push({ k: "perish" }); continue; }
+    if ((m = l.match(/^(.+) won the battle!$/))) { R.winner = m[1]; continue; }
+    if ((m = l.match(/^(.+)'s rating: (\d+) . (\d+)/))) { R.rating[m[1]] = [+m[2], +m[3]]; continue; }
+  }
+  const names = Object.keys(teamsBy);
+  R.names.p1 = names.find(n => n !== R.names.p2) || "toi"; if (!R.names.p2) R.names.p2 = names.find(n => n !== R.names.p1) || "adversaire";
+  R.teams.p1 = teamsBy[R.names.p1] || []; R.teams.p2 = teamsBy[R.names.p2] || [];
+  R.pov = "p1"; return R;
+}
+// ---- format 2 : log brut Showdown (|move|p1a: …), celui des liens replay.pokemonshowdown.com
+function rpParseLog(txt) {
+  const R = { names: { p1: "", p2: "" }, teams: { p1: [], p2: [] }, turns: [{ n: 0, ev: [] }], winner: null, rating: {}, fmt: "" };
+  const nick = { p1: {}, p2: {} }, hp = {};
+  let cur = R.turns[0], mv = null, eff = null, crit = false, phase = "start";
+  const W = id => { const mm = String(id).match(/^(p[12])[a-d]?: ?(.+)$/); if (!mm) return { side: null }; const side = mm[1], n = mm[2].trim(), spn = nick[side][n] || n; return { side, sp: rpSp(spn), name: spn, nick: n }; };
+  const push = e => { e.phase = phase; cur.ev.push(e); return e; };
+  const hpOf = s => { const mm = String(s).match(/^(\d+)\/(\d+)/); return mm ? 100 * +mm[1] / +mm[2] : /fnt/.test(s) || s === "0" ? 0 : null; };
+  for (const line of txt.replace(/\r/g, "").split("\n")) {
+    if (!line.startsWith("|")) continue; const p = line.split("|").slice(1), c = p[0], from = p.find(x => x.startsWith("[from]"));
+    if (c === "player" && p[2]) R.names[p[1]] = p[2];
+    else if (c === "tier") R.fmt = p[1];
+    else if (c === "poke") R.teams[p[1]].push(p[2].split(",")[0]);
+    else if (c === "turn") { cur = { n: +p[1], ev: [] }; R.turns.push(cur); mv = null; phase = "start"; }
+    else if (c === "switch" || c === "drag" || c === "replace") { const mm = p[1].match(/^(p[12])[a-d]?: ?(.+)$/); if (!mm) continue; const side = mm[1], n = mm[2].trim(); nick[side][n] = nick[side][n] || p[2].split(",")[0];
+      const t = W(p[1]); const prev = cur.ev.slice().reverse().find(e => e.k === "in" && e.side === side && e.slotId === p[1].slice(0, 3));
+      // le Pokémon remplacé à ce slot sort
+      const act = RP_SLOT[p[1].slice(0, 3)]; if (act && act.name !== t.name && act.alive) push({ k: "out", side, sp: act.sp, name: act.name });
+      RP_SLOT[p[1].slice(0, 3)] = { ...t, alive: true }; hp[side + t.name] = hpOf(p[3]) ?? 100;
+      push({ k: "in", ...t, slotId: p[1].slice(0, 3), forced: phase === "end" || cur.n === 0 }); mv = null; }
+    else if (c === "move") { phase = "act"; mv = push({ k: "move", ...W(p[1]), move: p[2], hits: [], prot: [], miss: [], imm: [] }); eff = null; crit = false; }
+    else if (c === "-supereffective") eff = 2;
+    else if (c === "-resisted") eff = 0.5;
+    else if (c === "-crit") crit = true;
+    else if (c === "-immune") { if (mv) mv.imm.push(W(p[1])); }
+    else if (c === "-miss") { if (mv && p[2]) mv.miss.push(W(p[2])); }
+    else if (c === "-activate" && /Protect|Detect|Spiky Shield|King's Shield|Baneful Bunker|Silk Trap|Burning Bulwark/.test(p[2] || "") && mv) mv.prot.push(W(p[1]));
+    else if (c === "-damage" || c === "-heal") { const t = W(p[1]); if (!t.side) continue; const nw = hpOf(p[2]), old = hp[t.side + t.name] ?? 100; if (nw == null) continue; hp[t.side + t.name] = nw;
+      const d = old - nw;
+      if (c === "-damage" && !from && mv && phase === "act" && !(t.side === mv.side && t.name === mv.name)) mv.hits.push({ ...t, pct: d, eff, crit });
+      else if (c === "-damage") push({ k: "dmg", ...t, pct: d, src: from || "" });
+      else push({ k: "heal", ...t, pct: -d, src: from || "" });
+      if (c === "-damage" && !from) { eff = null; crit = false; } }
+    else if (c === "faint") { const t = W(p[1]); push({ k: "faint", ...t }); const s = RP_SLOT[p[1].slice(0, 3)]; if (s) s.alive = false; }
+    else if (c === "-mega") push({ k: "mega", ...W(p[1]), into: p[2] });
+    else if (c === "-boost" || c === "-unboost") push({ k: "boost", ...W(p[1]), st: RP_STAT[p[2]], n: (c === "-boost" ? 1 : -1) * +p[3] });
+    else if (c === "-weather") { if (p.includes("[upkeep]")) { phase = "end"; mv = null; } else push({ k: "wx", w: { Sandstorm: "sand", RainDance: "rain", SunnyDay: "sun", Snow: "snow", Hail: "snow", none: "" }[p[1]] ?? "" }); }
+    else if (c === "-fieldstart") { const tt = (p[1].match(/(Grassy|Electric|Misty|Psychic) Terrain/) || [])[1]; if (tt) push({ k: "ter", t: tt.toLowerCase() }); }
+    else if (c === "-fieldend") { if (/Terrain/.test(p[1])) push({ k: "ter", t: "" }); }
+    else if (c === "-singleturn" && /Helping Hand/.test(p[2] || "")) push({ k: "hh", ...W(p[1]) });
+    else if (c === "-enditem" || c === "-item") push({ k: "item", ...W(p[1]), item: p[2], used: c === "-enditem" });
+    else if (c === "-ability") push({ k: "ability", ...W(p[1]), ab: p[2] });
+    else if (c === "-status") push({ k: "status", ...W(p[1]), s: p[2] });
+    else if (c === "-curestatus") push({ k: "status", ...W(p[1]), s: "" });
+    else if (c === "-start" && /Yawn/.test(p[2] || "")) push({ k: "status", ...W(p[1]), s: "yawn" });
+    else if (c === "-start" && /perish3/.test(p[2] || "")) { if (!cur.ev.some(e => e.k === "perish")) push({ k: "perish" }); }
+    else if (c === "cant") push({ k: "cant", ...W(p[1]), why: p[2] });
+    else if (c === "upkeep") { phase = "end"; mv = null; }
+    else if (c === "win") R.winner = p[1];
+    else if (c === "raw") { const mm = p[1].match(/^(.+?)'s rating: (\d+) &rarr; <strong>(\d+)/); if (mm) R.rating[mm[1]] = [+mm[2], +mm[3]]; }
+  }
+  R.pov = null; return R;
+}
+let RP_SLOT = {};
+function rpParse(txt) { RP_SLOT = {}; return (txt.match(/^\|(move|switch|turn)\|/gm) || []).length > 3 ? rpParseLog(txt) : rpParseText(txt); }
+
+// ---- quel joueur es-tu ? pseudo mémorisé, sinon l'équipe qui ressemble le plus à une de tes équipes
+function rpGuessMe(R) {
+  const myName = localStorage.getItem("vgcagg.myname") || "";
+  for (const s of ["p1", "p2"]) if (myName && R.names[s] && R.names[s].toLowerCase() === myName.toLowerCase()) return s;
+  if (R.pov) return R.pov;
+  const ov = s => { const sps = new Set(R.teams[s].map(rpSp)); return Math.max(0, ...TEAMS.map(t => t.mons.filter(m => m && sps.has(spByKey[m.sp])).length)); };
+  return ov("p2") > ov("p1") ? "p2" : "p1";
+}
+// équipe enregistrée la plus proche (pour reprendre tes vrais sets)
+function rpMyTeam(sps) { let best = null, bn = 0; const S = new Set(sps); for (const t of TEAMS) { const n = t.mons.filter(m => m && S.has(spByKey[m.sp])).length; if (n > bn) { bn = n; best = t; } } return best; }
+function rpSetFor(sp, team) { const m = team && team.mons.find(x => x && spByKey[x.sp] === sp); return m && m.moves.some(Boolean) ? { ...m, moves: m.moves.slice() } : commonSet(sp); }
+
+// ---- simulation tour par tour : état du terrain, PV, boosts, et lecture de chaque décision
+function rpAnalyze(R, me) {
+  const op = me === "p1" ? "p2" : "p1", S = { [me]: "me", [op]: "op" };
+  const team6 = s => [...new Set(R.teams[s].map(rpSp).filter(x => x != null))];
+  const my6 = team6(me), op6 = team6(op), myTeam = rpMyTeam(my6);
+  const sets = { [me]: {}, [op]: {} };
+  const seenMv = { p1: {}, p2: {} }; R.turns.forEach(T => T.ev.forEach(e => { if (e.k === "move" && e.sp != null && e.move !== "Struggle") (seenMv[e.side][e.sp] ||= new Set()).add(e.move); }));
+  const setOf = (side, sp) => sets[side][sp] ||= (() => { const s0 = side === me ? rpSetFor(sp, myTeam) : commonSet(sp), seen = [...(seenMv[side][sp] || [])];
+    const mv = [...new Set([...seen, ...s0.moves.filter(Boolean)])].slice(0, 4); return { ...s0, moves: [0, 1, 2, 3].map(k => mv[k] || ""), seen }; })();
+  [...my6].forEach(sp => setOf(me, sp)); op6.forEach(sp => setOf(op, sp));
+  const key = (side, sp) => side + ":" + sp;
+  const st = { act: { p1: [], p2: [] }, hp: {}, bo: {}, wx: "", ter: "", fnt: { p1: 0, p2: 0 }, seen: { p1: new Set(), p2: new Set() }, slp: {}, yawn: {}, mega: {}, fainted: new Set(), perish: 0 };
+  const F = (side, sp) => { if (sp == null) return null; const f = fighter(setOf(side, sp)); if (!f) return null; f.boosts = { ...(st.bo[key(side, sp)] || {}) }; return f; };
+  const hpOf = (side, sp) => st.hp[key(side, sp)] ?? 100;
+  const cond0 = () => ({ weather: st.wx, terrain: st.ter, intim: "never", crit: false, spread: true, helping: false, screens: false, entry: false });
+  const meanP = d => d ? (d.pmin + d.pmax) / 2 : 0;
+  const dmgMoves = f => f ? f.moves.filter(rpDmg) : [];
+  const anyAura = () => ["p1", "p2"].some(s => st.act[s].some(sp => { const f = F(s, sp); return f && f.ability === "Fairy Aura"; }));
+  const flags = [], goods = [], turns = [], stat = {};
+  const sx = (side, sp) => stat[key(side, sp)] ||= { side, sp, dealt: 0, taken: 0, ko: 0, turns: 0 };
+  let lastProt = {}, perishFlagged = false, endgameFlagged = false, windowFlagged = -9;
+  const SN = sp => sp == null ? "?" : SPN[sp];
+  const add = (arr, t, sev, txt, extra = {}) => arr.push({ t, sev, txt, ...extra });
+  for (const T of R.turns) {
+    const snap = { act: { p1: st.act.p1.slice(), p2: st.act.p2.slice() }, hp: { ...st.hp }, wx: st.wx, ter: st.ter, fnt: { ...st.fnt } };
+    const acts = { p1: {}, p2: {} }, takenTurn = {}, killedBy = {}, order = [];
+    let hh = {};
+    // --- 1er passage : appliquer les évènements dans l'ordre
+    for (const e of T.ev) {
+      if (e.side && e.sp != null) st.seen[e.side].add(e.sp);
+      if (e.k === "in") { if (!st.act[e.side].includes(e.sp)) st.act[e.side].push(e.sp); if (st.act[e.side].length > 2) st.act[e.side].shift(); st.bo[key(e.side, e.sp)] = {};
+        if (!e.forced && T.n > 0) acts[e.side]["in:" + e.sp] = { type: "in", sp: e.sp }; e.hpBefore = hpOf(e.side, e.sp); }
+      else if (e.k === "out") { st.act[e.side] = st.act[e.side].filter(x => x !== e.sp); st.bo[key(e.side, e.sp)] = {}; if (T.n > 0 && e.phase !== "end") acts[e.side][e.sp] = { type: "switch", sp: e.sp }; }
+      else if (e.k === "faint") { st.act[e.side] = st.act[e.side].filter(x => x !== e.sp); st.fnt[e.side]++; st.hp[key(e.side, e.sp)] = 0; st.fainted.add(key(e.side, e.sp));
+        // le dernier coup reçu est le coup fatal (les PV estimés peuvent dériver de quelques %)
+        const kk = key(e.side, e.sp); if (!killedBy[kk]) for (let q = order.length - 1; q >= 0; q--) { const h = order[q].hits.find(x => x.side === e.side && x.sp === e.sp); if (h) { killedBy[kk] = { by: order[q], hit: h }; sx(order[q].side, order[q].sp).ko++; h.fit = "ok"; h.kill = true; break; } } }
+      else if (e.k === "boost") { const b = st.bo[key(e.side, e.sp)] ||= {}; b[e.st] = Math.max(-6, Math.min(6, (b[e.st] || 0) + e.n)); }
+      else if (e.k === "wx") st.wx = e.w;
+      else if (e.k === "ter") st.ter = e.t;
+      else if (e.k === "hh") hh[key(e.side, e.sp)] = true;
+      else if (e.k === "mega") { st.mega[e.side] = e.sp; const g = ingBySp[e.sp], s0 = setOf(e.side, e.sp); if (!isMegaStone(s0.item) && g && g.mega.length) { const mg = g.mega.find(x => x[1] && e.into && e.into.includes(x[0].replace(/^Mega /, "").split(" ")[0])) || g.mega.find(x => x[1]); if (mg) s0.item = mg[1]; } }
+      else if (e.k === "item") { const s0 = setOf(e.side, e.sp); if (s0 && !isMegaStone(s0.item)) { e.was = s0.item; s0.item = e.used ? "" : e.item; } e.rev = e.item; }
+      else if (e.k === "status") { if (e.s === "slp") st.slp[key(e.side, e.sp)] = true; else if (e.s === "yawn") st.yawn[key(e.side, e.sp)] = T.n; else if (!e.s) delete st.slp[key(e.side, e.sp)]; }
+      else if (e.k === "perish") st.perish = T.n;
+      else if (e.k === "dmg") { st.hp[key(e.side, e.sp)] = Math.max(0, hpOf(e.side, e.sp) - e.pct); }
+      else if (e.k === "heal") { if (!st.fainted.has(key(e.side, e.sp))) st.hp[key(e.side, e.sp)] = Math.min(100, hpOf(e.side, e.sp) + e.pct); }
+      else if (e.k === "move") {
+        order.push(e); acts[e.side][e.sp] = { type: "move", ev: e };
+        const a = F(e.side, e.sp); e.hh = !!hh[key(e.side, e.sp)];
+        const nT = e.hits.length + e.prot.length + e.miss.length + e.imm.length;
+        for (const h of e.hits) { const d0 = F(h.side, h.sp); h.hpBefore = hpOf(h.side, h.sp);
+          if (a && d0 && MVI[e.move]) { const c = { ...cond0(), helping: e.hh, spread: nT > 1, crit: !!h.crit, fainted: st.fnt[e.side], fairyAura: anyAura() };
+            const d = damage(a, d0, e.move, c); if (d && !d.imm) { h.calc = [d.pmin, d.pmax]; const capped = h.pct >= h.hpBefore - 0.5;
+              h.fit = h.pct > d.pmax + 2.5 && !capped ? "fort" : h.pct < d.pmin - 2.5 && !capped ? "faible" : "ok"; } }
+          st.hp[key(h.side, h.sp)] = Math.max(0, h.hpBefore - h.pct); sx(e.side, e.sp).dealt += h.pct; sx(h.side, h.sp).taken += h.pct;
+          takenTurn[key(h.side, h.sp)] = (takenTurn[key(h.side, h.sp)] || 0) + h.pct;
+        }
+      }
+    }
+    // --- 2e passage : les décisions de MON côté (à partir de l'état au début du tour)
+    const myActs = acts[me], tf = [], tg = [];
+    const oppAct = snap.act[op].filter(sp => sp != null), myAct = snap.act[me].filter(sp => sp != null);
+    const hpS = (side, sp) => snap.hp[key(side, sp)] ?? 100;
+    const condS = () => ({ weather: snap.wx, terrain: snap.ter, intim: "never", crit: false, spread: false, helping: false, entry: false });
+    for (const sp of myAct) {
+      const a = myActs[sp], me_f = F(me, sp); sx(me, sp).turns++;
+      if (!a || !me_f) continue;
+      if (a.type === "move") { const e = a.ev;
+        // attaque dans une immunité
+        e.imm.forEach(t => add(tf, T.n, 3, `${SN(sp)} : ${e.move} sur ${SN(t.sp)}, qui est immunisé. Coup perdu.`));
+        // meilleur choix possible au moment de choisir (hors Protect adverse, imprévisible)
+        if (rpDmg(e.move) && oppAct.length) {
+          const tgt = [...e.hits, ...e.prot, ...e.miss].filter(t => t.side === op).map(t => t.sp);
+          const val = (mv, sps) => sps.reduce((s, o) => { const d0 = F(op, o); if (!d0) return s; const d = damage(me_f, d0, mv, { ...condS(), spread: sps.length > 1 }); return s + (d && !d.imm ? Math.min(meanP(d), hpS(op, o)) : 0); }, 0);
+          const used = tgt.length ? val(e.move, MVI[e.move][6] ? oppAct : tgt.slice(0, 1)) : 0;
+          let alt = null;
+          for (const mv of dmgMoves(me_f)) { if (mv === e.move) continue; const sets2 = MVI[mv][6] ? [oppAct] : oppAct.map(o => [o]);
+            for (const sps of sets2) { const v = val(mv, sps); if (!alt || v > alt.v) alt = { mv, v, sps }; } }
+          // KO raté : une autre option mettait K.O. à coup sûr et l'attaque choisie non
+          const usedKO = tgt.some(o => { const d0 = F(op, o); const d = d0 && damage(me_f, d0, e.move, condS()); return d && !d.imm && d.pmin >= hpS(op, o); });
+          let koAlt = null; for (const mv of dmgMoves(me_f)) for (const o of oppAct) { const d0 = F(op, o); const d = d0 && damage(me_f, d0, mv, { ...condS(), spread: !!MVI[mv][6] && oppAct.length > 1 }); if (d && !d.imm && d.pmin >= hpS(op, o) && !(mv === e.move && tgt.includes(o))) { koAlt ||= { mv, o, d }; } }
+          const didKO = e.hits.some(h => h.kill);
+          if (didKO) {}
+          else if (!usedKO && koAlt && !e.hits.some(h => killedBy[key(h.side, h.sp)])) add(tf, T.n, 2, `${SN(sp)} : ${e.move} ne mettait K.O. personne.`, { alts: [`${koAlt.mv} sur ${SN(koAlt.o)} : K.O. à coup sûr (${koAlt.d.pmin.toFixed(0)}–${koAlt.d.pmax.toFixed(0)}% pour ~${hpS(op, koAlt.o).toFixed(0)}% de PV restants).`] });
+          else if (alt && alt.v >= used + 20 && alt.v >= used * 1.4 && !usedKO) add(tf, T.n, 1, `${SN(sp)} : ${e.move}${tgt.length ? " sur " + tgt.map(SN).join(" + ") : ""} ≈ ${used.toFixed(0)}% de dégâts attendus.`, { alts: [`${alt.mv} sur ${alt.sps.map(SN).join(" + ")} : ≈ ${alt.v.toFixed(0)}%.`] });
+        }
+        // Protect deux tours de suite
+        if (["Protect", "Detect"].includes(e.move) && lastProt[sp] === T.n - 1) add(tf, T.n, 1, `${SN(sp)} : Protect deux tours de suite (1 chance sur 3 de réussir).`);
+        if (["Protect", "Detect"].includes(e.move)) { lastProt[sp] = T.n; const blocked = order.filter(o => o.side === op && o.prot.some(t => t.side === me && t.sp === sp)).length; if (blocked) add(tg, T.n, 0, `${SN(sp)} : Protect a bloqué ${blocked} attaque${blocked > 1 ? "s" : ""}.`); }
+        // Yawn inutile
+        if (e.move === "Yawn" && e.prot.length) add(tf, T.n, 0, `${SN(sp)} : Yawn bloqué par Protect.`);
+        // attaques dans un Protect (info)
+        if (e.prot.some(t => t.side === op) && rpDmg(e.move)) add(tf, T.n, 0, `${SN(sp)} : ${e.move} dans le Protect de ${e.prot.filter(t => t.side === op).map(t => SN(t.sp)).join(" + ")}.`);
+        e.hits.filter(h => h.side === op && killedBy[key(h.side, h.sp)] && killedBy[key(h.side, h.sp)].by === e).forEach(h => add(tg, T.n, 0, `${SN(sp)} met K.O. ${SN(h.sp)} avec ${e.move}.`));
+      }
+      // resté sur le terrain et mis K.O. alors que c'était prévisible
+      const kb = killedBy[key(me, sp)];
+      if (kb && a.type === "move" && !["Protect", "Detect"].includes(a.ev.move)) {
+        const att = F(op, kb.by.sp), bh = att && bestHit({ ...att, moves: att.moves.filter(rpDmg).concat(rpDmg(kb.by.move) && !att.moves.includes(kb.by.move) ? [kb.by.move] : []) }, me_f, condS()).best, hp0 = hpS(me, sp);
+        const hasProt = me_f.moves.some(m => ["Protect", "Detect"].includes(m)), first = order.indexOf(kb.by) < order.indexOf(a.ev);
+        if (bh && bh.pmax >= hp0 - 1 && (first || hasProt)) {
+          const tgtSlp = a.ev.hits.concat(a.ev.prot).some(t => t.side === op && st.slp[key(op, t.sp)]);
+          const alts = [], protOk = hasProt && lastProt[sp] !== T.n - 1;
+          if (hasProt) alts.push(`Protect : ${SN(sp)} survivait${protOk ? ` (dernier Protect au T${lastProt[sp] || "—"}, donc 100 % de réussite)` : " (Protect au tour d'avant : 1 chance sur 3)"}.`);
+          // la cible attaquée est-elle tombée quand même grâce au partenaire ?
+          const tgts = a.ev.hits.concat(a.ev.prot).filter(t => t.side === op).map(t => t.sp);
+          tgts.forEach(o => { const kb2 = killedBy[key(op, o)]; if (kb2 && kb2.by.side === me && kb2.by.sp !== sp) alts.push(`${SN(o)} est tombé sous le coup de ${SN(kb2.by.sp)} (${kb2.by.move}) : l'attaque de ${SN(sp)} n'était pas nécessaire.`); });
+          const bench = [...st.seen[me]].filter(b => b !== sp && !myAct.includes(b) && !st.fainted.has(key(me, b)));
+          const sw = bench.map(b => { const f = F(me, b), d = f && damage(F(op, kb.by.sp), f, kb.by.move, { ...condS(), helping: kb.by.hh }); return { b, d }; }).filter(x => x.d).sort((x, y) => (x.d.imm ? -1 : x.d.pmax) - (y.d.imm ? -1 : y.d.pmax))[0];
+          if (sw) alts.push(`Switch vers ${SN(sw.b)} : ${sw.d.imm ? "immunisé à" : `≈ ${sw.d.pmin.toFixed(0)}–${sw.d.pmax.toFixed(0)}% de`} ${kb.by.move}.`);
+          add(tf, T.n, tgtSlp ? 3 : 2, `${SN(sp)} (~${hp0.toFixed(0)}% PV) est resté face à ${SN(kb.by.sp)} : ${bh.move} lui faisait ${bh.pmin.toFixed(0)}–${bh.pmax.toFixed(0)}%${first ? " et il joue avant" : ""}. Mis K.O. par ${kb.by.move}.${tgtSlp ? " Il attaquait une cible endormie." : ""}`, { alts });
+        }
+      }
+    }
+    // switch : le Pokémon entrant a-t-il pris cher ?
+    for (const k in myActs) { const a = myActs[k]; if (a.type !== "in") continue; const sp = a.sp, tk = takenTurn[key(me, sp)] || 0, died = !!killedBy[key(me, sp)];
+      const hitsOn = order.filter(o => o.side === op).flatMap(o => o.hits.filter(h => h.side === me && h.sp === sp).map(h => ({ o, h })));
+      if (tk >= 50 || died) {
+        const bench = [...st.seen[me]].filter(b => b !== sp && !myAct.includes(b) && !st.fainted.has(key(me, b)) && (snap.hp[key(me, b)] ?? 100) > 0);
+        const cost = b => { const f = F(me, b); if (!f) return 999; return hitsOn.reduce((s, { o }) => { const att = F(op, o.sp); const d = att && damage(att, f, o.move, { ...condS(), helping: o.hh, spread: (o.hits.length + o.prot.length) > 1 }); return s + (d && !d.imm ? d.pmax : 0); }, 0); };
+        const alt = bench.map(b => ({ b, c: cost(b) })).sort((x, y) => x.c - y.c)[0];
+        const what = hitsOn.map(({ o, h }) => `${o.move} de ${SN(o.sp)} −${h.pct.toFixed(0)}%`).join(", ");
+        const alts = [], outX = Object.values(myActs).find(x => x.type === "switch");
+        if (outX) { const X = outX.sp, fx = F(me, X), cX = cost(X), hpX = hpS(me, X), protX = fx && fx.moves.some(m => ["Protect", "Detect"].includes(m));
+          if (protX) alts.push(`Garder ${SN(X)} et faire Protect : il ne prend rien ce tour${lastProt[X] === T.n - 1 ? " (mais il avait déjà fait Protect au tour d'avant : 1 chance sur 3)" : ""}, et tu gardes ${SN(sp)} intact pour plus tard.`);
+          if (fx) { const best = oppAct.map(o => { const d0 = F(op, o), b = d0 && bestHit({ ...fx, moves: fx.moves.filter(rpDmg) }, d0, condS()).best; return b ? { o, b } : null; }).filter(Boolean).sort((x, y) => y.b.pmax - x.b.pmax)[0];
+            alts.push(`Garder ${SN(X)} (~${hpX.toFixed(0)}% PV) et attaquer : il aurait pris ≈ ${cX.toFixed(0)}% max de ces attaques${cX >= hpX ? " (risque de K.O.)" : ""}${best ? `, et ${best.b.move} faisait ${best.b.pmin.toFixed(0)}–${best.b.pmax.toFixed(0)}% à ${SN(best.o)}` : ""}.`); } }
+        if (alt && alt.c < tk * 0.8) alts.push(`Faire entrer ${SN(alt.b)} à la place : ≈ ${alt.c.toFixed(0)}% max sur ces mêmes attaques.`);
+        // entrer dans l'AUTRE slot : le Pokémon entrant aurait encaissé les attaques visant le partenaire (ex. Fake Out sur un Spectre)
+        const other = myAct.find(x => x !== (outX && outX.sp));
+        if (other != null && outX) { const fy = F(me, sp), hitsO = order.filter(o => o.side === op).flatMap(o => o.hits.filter(h => h.side === me && h.sp === other).map(h => ({ o, h })));
+          if (fy && hitsO.length) { let immTxt = []; const cO = hitsO.reduce((acc, { o }) => { const d = damage(F(op, o.sp), fy, o.move, { ...condS(), helping: o.hh }); if (!d || d.imm) { immTxt.push(o.move); return acc; } return acc + d.pmax; }, 0);
+            const fOut = F(me, outX.sp), cKeep = fOut ? hitsOn.reduce((acc, { o }) => { const d = damage(F(op, o.sp), fOut, o.move, { ...condS(), helping: o.hh }); return acc + (d && !d.imm ? d.pmax : 0); }, 0) : 0;
+            const drop = Object.values(st.bo[key(me, other)] || {}).some(v => v < 0) || T.ev.some(e => e.k === "boost" && e.side === me && e.sp === other && e.n < 0) || (snap.act[me].includes(other) && R.turns.slice(0, R.turns.indexOf(T)).some(TT => TT.ev.some(e => e.k === "boost" && e.side === me && e.sp === other && e.n < 0)));
+            if (cO + Math.min(cKeep, 100) < tk * 0.8 || immTxt.length) alts.push(`Faire entrer ${SN(sp)} à la place ${/^[AEIOUYH]/i.test(SN(other)) ? "d'" : "de "}${SN(other)} (et garder ${SN(outX.sp)}) : ${SN(sp)} aurait pris ≈ ${cO.toFixed(0)}%${immTxt.length ? ` (immunisé à ${immTxt.join(", ")})` : ""} au lieu de ${tk.toFixed(0)}%, ${SN(outX.sp)} ≈ ${cKeep.toFixed(0)}% sur ${hitsOn.map(x => x.o.move).join(", ")}${drop ? `, et ${SN(other)} sort en effaçant sa baisse de stats (Intimidate…)` : ""}.`); } }
+        const partner = myAct.find(x => x !== (outX && outX.sp)); const fo = order.find(o => o.side === op && o.move === "Fake Out" && o.hits.some(h => h.side === me && h.sp === partner));
+        if (fo && partner != null) alts.push(`${SN(fo.sp)} avait encore Fake Out (1er tour sur le terrain) : ${SN(partner)} pouvait faire Protect pour ne pas perdre son tour.`);
+        add(tf, T.n, died ? 3 : 2, `Switch sur ${SN(sp)} : ${died ? "mis K.O. en entrant" : `a perdu ${tk.toFixed(0)}% en entrant`} (${what}).`, { alts });
+      } else if (hitsOn.length && tk < 25) add(tg, T.n, 0, `Bon switch sur ${SN(sp)} : seulement ${tk.toFixed(0)}% pris (${hitsOn.map(({ o }) => o.move).join(", ")}).`);
+    }
+    // --- Perish : piège possible ?
+    const trapper = myAct.find(sp => { const f = F(me, sp); return f && (f.ability === "Shadow Tag" || (f.ability === "Arena Trap")); });
+    const perishUser = myAct.find(sp => { const f = F(me, sp); return f && f.moves.includes("Perish Song"); });
+    if (trapper != null && perishUser != null && oppAct.length && st.perish < T.n - 3) {
+      const opF = oppAct.map(o => F(op, o)), ghosts = opF.filter(f => f && (f.types.includes("Ghost") || f.ability === "Shadow Tag")), trapped = opF.filter(f => f && !ghosts.includes(f));
+      const oppLeft = 4 - snap.fnt[op], myLeft = 4 - snap.fnt[me], usedPerish = order.some(o => o.side === me && o.move === "Perish Song");
+      if (!usedPerish && T.n > 0) {
+        if (!ghosts.length && oppLeft <= oppAct.length && myLeft > myAct.length && !endgameFlagged) { endgameFlagged = true;
+          const partnerP = myAct.find(x => x !== perishUser), back = [...st.seen[me]].filter(b => !myAct.includes(b) && !st.fainted.has(key(me, b)) && (snap.hp[key(me, b)] ?? 100) > 0);
+          const fp = partnerP != null && F(me, partnerP), pProt = fp && fp.moves.some(m => ["Protect", "Detect"].includes(m)), uProt = F(me, perishUser).moves.some(m => ["Protect", "Detect"].includes(m));
+          add(tf, T.n, 3, `Fin de partie : il ne leur reste que ${oppAct.map(SN).join(" + ")} et ils n'ont plus personne derrière. Perish Song gagnait la partie : ils ne peuvent pas échapper au compteur.`, { alts: [
+            `T${T.n} : ${SN(perishUser)} Perish Song${partnerP != null ? ` + ${SN(partnerP)} ${pProt ? "Protect" : "attaque ou Yawn"}` : ""}. Les 4 Pokémon sur le terrain tombent dans 3 tours.`,
+            `T${T.n + 1} : switch ${back.length ? `${partnerP != null ? SN(partnerP) : SN(perishUser)} → ${SN(back[0])}` : ""} (son compteur repart à zéro), ${SN(perishUser)} ${uProt ? "Protect" : "attaque"}.`,
+            `T${T.n + 2} : on tient (${uProt ? "Protect en alternance, " : ""}attaques sur la cible la plus menaçante). Au bout du T${T.n + 3}, leurs 2 Pokémon tombent ; toi, il te reste au moins ${SN(back[0] || partnerP)}.`] }); }
+        else if (!ghosts.length && T.n - windowFlagged > 2) { windowFlagged = T.n; const esc2 = opF.filter(f => f && f.moves.some(m => RP_ESCAPE.includes(m)));
+          add(tf, T.n, 1, `Fenêtre Perish (à envisager selon ce qu'il te reste) : ${SN(trapper)} piège ${oppAct.map(SN).join(" + ")}.${esc2.length ? ` Attention : ${esc2.map(f => SN(f.sp) + " (" + f.moves.find(m => RP_ESCAPE.includes(m)) + ")").join(", ")} peut sortir quand même.` : " Aucun des deux ne peut sortir (pas de Parting Shot / U-turn connu)."}`); }
+        else if (ghosts.length && T.n - windowFlagged > 2 && trapped.length) { windowFlagged = T.n; add(tf, T.n, 0, `${ghosts.map(f => SN(f.sp)).join(" + ")} (Spectre) n'est pas piégé par Shadow Tag : Perish Song ne le retient pas.`); }
+      }
+    }
+    turns.push({ n: T.n, ev: T.ev, flags: tf, goods: tg, snap, end: { act: { p1: st.act.p1.slice(), p2: st.act.p2.slice() }, hp: { ...st.hp }, wx: st.wx, ter: st.ter } });
+    flags.push(...tf); goods.push(...tg);
+  }
+  const brought = s => [...st.seen[s]], lead = s => (R.turns[0].ev.filter(e => e.k === "in" && e.side === s).map(e => e.sp)).slice(0, 2);
+  return { me, op, my6, op6, myTeam, sets, turns, flags, goods, stat, brought: { me: brought(me), op: brought(op) }, lead: { me: lead(me), op: lead(op) }, setOf, F0: (side, sp) => fighter(setOf(side, sp)) };
+}
+
+// ---- aperçu d'équipe : quels 4 amener, quel lead (calcs + style Perish)
+function rpPreview(A) {
+  const cond = { ...CALC, crit: false, weather: "auto", terrain: "auto" }, U = filteredUsage(), maxU = Math.max(1, ...Object.values(U.c));
+  const mine = A.my6.map(sp => A.F0(A.me, sp)).filter(Boolean), theirs = A.op6.map(sp => A.F0(A.op, sp)).filter(Boolean);
+  const w = o => 0.5 + (U.c[o.sp] || 0) / maxU;
+  const V = new Map();
+  const val = (m, o) => { const k = m.sp + "|" + o.sp; if (V.has(k)) return V.get(k);
+    const bh = bestHit(m, o, cond).best, bt = bestHit(o, m, cond).best, du = duelOf(m, o, cond);
+    const off = bh ? Math.min(1, bh.pmax / 100) : 0, def = bt ? 1 - Math.min(1, bt.pmax / 100) : 1;
+    const v = { v: 0.4 * off + 0.4 * def + (du.res === "win" ? 0.2 : du.res === "lose" ? -0.2 : 0), bh, bt, du }; V.set(k, v); return v; };
+  const isTrap = f => f.ability === "Shadow Tag" || f.ability === "Arena Trap", isPer = f => f.moves.includes("Perish Song");
+  const trappable = theirs.filter(o => !o.types.includes("Ghost") && o.ability !== "Shadow Tag");
+  const perishOn = isPerish() || mine.some(isPer);
+  const combos = (arr, k) => k === 0 ? [[]] : arr.flatMap((x, i) => combos(arr.slice(i + 1), k - 1).map(c => [x, ...c]));
+  const W = theirs.reduce((s, o) => s + w(o), 0) || 1;
+  const scoreS = S => { let s = 0; for (const o of theirs) { const vs = S.map(m => val(m, o).v); s += w(o) * (0.7 * Math.max(...vs) + 0.3 * vs.reduce((a, b) => a + b, 0) / vs.length); }
+    s /= W; if (perishOn && S.some(isTrap) && S.some(isPer)) s += 0.08 * trappable.length / Math.max(1, theirs.length);
+    if (S.some(f => f.moves.includes("Fake Out"))) s += 0.02; if (S.some(f => f.ability === "Intimidate")) s += 0.02;
+    if (S.filter(f => f.mega).length > 1) s -= 0.2; return s; };
+  const oppPairs = combos(theirs, 2);
+  const scoreL = P => { let s = 0, ww = 0; for (const [a, b] of oppPairs) { const wt = w(a) * w(b); let v = 0; for (const x of P) for (const y of [a, b]) v += val(x, y).v; v /= 4;
+      if (perishOn && P.some(isTrap) && P.some(isPer) && ![a, b].some(o => o.types.includes("Ghost"))) v += 0.06;
+      s += wt * v; ww += wt; } return s / (ww || 1) + (P.some(f => f.moves.includes("Fake Out")) ? 0.03 : 0); };
+  const all = combos(mine, Math.min(4, mine.length)).map(S => { const leads = combos(S, 2).map(P => ({ P, s: scoreL(P) })).sort((a, b) => b.s - a.s); return { S, s: scoreS(S), lead: leads[0] }; }).sort((a, b) => b.s - a.s);
+  const actualS = mine.filter(f => A.brought.me.includes(f.sp)), actual = actualS.length === 4 ? { S: actualS, s: scoreS(actualS) } : null;
+  const actualLead = mine.filter(f => A.lead.me.includes(f.sp)), opLead = theirs.filter(f => A.lead.op.includes(f.sp));
+  const leadVs = (P, Q) => { let v = 0; for (const x of P) for (const y of Q) v += val(x, y).v; return v / (P.length * Q.length || 1); };
+  const bestVsLead = opLead.length === 2 ? combos(actualS.length >= 2 ? actualS : mine, 2).map(P => ({ P, s: leadVs(P, opLead) })).sort((a, b) => b.s - a.s)[0] : null;
+  return { all, actual, actualLead, opLead, bestVsLead, actualLeadS: actualLead.length === 2 && opLead.length === 2 ? leadVs(actualLead, opLead) : null, val, mine, theirs, trappable, perishOn };
+}
+
+// ---- page
+const RP_SEV = ["ℹ️", "🟡", "🟠", "🔴"], RP_SEVT = ["info", "à revoir", "erreur", "grosse erreur"];
+function rpSpr(sp, extra = "") { return sp == null ? "" : `<img class="rp-spr ${extra}" src="${sprite(sp)}" title="${esc(SPN[sp])}" onerror="this.style.visibility='hidden'">`; }
+function rpSave(R) { const title = `${R.names.p1 || "?"} vs ${R.names.p2 || "?"} · ${R.turns.length - 1} tours`, id = title + "|" + RP.raw.length;
+  RP.list = [{ id, title, raw: RP.raw, at: Date.now() }, ...RP.list.filter(x => x.id !== id)].slice(0, 15); try { localStorage.setItem(RP_STORE, JSON.stringify(RP.list)); } catch (e) {} }
+async function rpLoadUrl(u) {
+  u = u.trim().replace(/\?.*$/, "").replace(/\.(log|json)$/, ""); if (!/^https?:\/\//.test(u)) u = "https://replay.pokemonshowdown.com/" + u.replace(/^\//, "");
+  for (const ext of [".json", ".log"]) { try { const r = await fetch(u + ext); if (!r.ok) continue; if (ext === ".json") { const j = await r.json(); if (j.log) return j.log; } else return await r.text(); } catch (e) {} }
+  throw new Error("impossible de charger ce replay (lien privé ou bloqué) : copie le log à la main");
+}
+function renderReplay() {
+  const el = $("#v-replay"); if (!el) return;
+  if (!el.dataset.init) { el.dataset.init = 1;
+    el.innerHTML = `<div class="card c-purple"><h2>🎬 Analyse de replay</h2>
+      <p class="hint">Colle le texte d'une partie Showdown (bouton « Download » ou copie de la page du replay) ou le lien d'un replay. L'analyse reprend tes sets de « Mes équipes » quand elle les reconnaît, et les sets les plus joués pour l'adversaire. Les dégâts observés sont comparés au calc.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><input id="rp-url" placeholder="Lien replay.pokemonshowdown.com/… (facultatif)" style="flex:1;min-width:260px"><button class="btn ghost" id="rp-load">Charger le lien</button>
+        <select id="rp-saved"><option value="">Replays analysés…</option></select></div>
+      <textarea id="rp-in" rows="8" placeholder="… Turn 1 … Gengar used Sludge Bomb! …" style="width:100%;margin-top:8px;font:12px ui-monospace,monospace"></textarea>
+      <div class="row" style="margin-top:8px;gap:8px"><button class="btn" id="rp-go">Analyser</button><span id="rp-msg" class="mute" style="font-size:12.5px"></span></div></div>
+      <div id="rp-out"></div>`;
+    $("#rp-go").onclick = () => { RP.raw = $("#rp-in").value; RP.me = null; rpRun(); };
+    $("#rp-load").onclick = async () => { $("#rp-msg").textContent = "Chargement…"; try { $("#rp-in").value = await rpLoadUrl($("#rp-url").value); $("#rp-msg").textContent = ""; RP.raw = $("#rp-in").value; RP.me = null; rpRun(); } catch (e) { $("#rp-msg").textContent = e.message; } };
+    $("#rp-saved").onchange = e => { const r = RP.list.find(x => x.id === e.target.value); if (r) { $("#rp-in").value = r.raw; RP.raw = r.raw; RP.me = null; rpRun(); } };
+  }
+  $("#rp-saved").innerHTML = `<option value="">Replays analysés (${RP.list.length})…</option>` + RP.list.map(x => `<option value="${esc(x.id)}">${esc(x.title)} · ${new Date(x.at).toLocaleDateString("fr-FR")}</option>`).join("");
+}
+function rpRun() {
+  const out = $("#rp-out"), msg = $("#rp-msg");
+  if (!RP.raw.trim()) { msg.textContent = "Colle d'abord le texte d'une partie."; return; }
+  let R; try { R = rpParse(RP.raw); } catch (e) { console.error(e); msg.textContent = "Texte non reconnu."; return; }
+  if (R.turns.length < 2) { msg.textContent = "Aucun tour trouvé : vérifie que tu as collé tout le texte de la partie."; return; }
+  const me = RP.me || rpGuessMe(R); RP.me = me;
+  let A; try { A = rpAnalyze(R, me); } catch (e) { console.error(e); msg.textContent = "Erreur pendant l'analyse : " + e.message; return; }
+  msg.textContent = ""; rpSave(R); renderReplay(); RP.res = { R, A };
+  const P = rpPreview(A), op = A.op, SN = sp => sp == null ? "?" : SPN[sp];
+  const myName = R.names[me], opName = R.names[op], won = R.winner && R.winner === myName, rt = R.rating[myName];
+  // --- en-tête + équipes
+  const teamRow = side => { const six = side === me ? A.my6 : A.op6, br = side === me ? A.brought.me : A.brought.op, ld = side === me ? A.lead.me : A.lead.op;
+    return `<div class="rp-team">${six.map(sp => { const s = A.stat[side + ":" + sp]; const f = A.F0(side, sp);
+      return `<div class="rp-mon ${br.includes(sp) ? "" : "off"}">${rpSpr(sp)}<b>${esc(SN(sp))}</b>${ld.includes(sp) ? `<span class="pt-ic g">lead</span>` : br.includes(sp) ? `<span class="pt-ic">amené</span>` : `<span class="mute" style="font-size:10.5px">pas amené</span>`}
+        ${f ? itemTag(A.setOf(side, sp).item) : ""}${s ? `<small>⚔ ${s.dealt.toFixed(0)}% · 🛡 ${s.taken.toFixed(0)}%${s.ko ? ` · ${s.ko} K.O.` : ""}</small>` : ""}</div>`; }).join("")}</div>`; };
+  const sevList = A.flags.filter(f => f.sev >= 1).sort((a, b) => b.sev - a.sev || a.t - b.t);
+  const bestS = P.all[0], youS = P.actual;
+  const listS = (S, lead) => `${S.map(f => rpSpr(f.sp, lead && lead.includes(f) ? "ld" : "")).join("")}`;
+  const why = S => P.theirs.map(o => { const b = S.map(m => ({ m, ...P.val(m, o) })).sort((x, y) => y.v - x.v)[0]; return `<span class="rp-why" title="${esc(`${SN(b.m.sp)} vs ${SN(o.sp)} : ${b.bh ? `${b.bh.move} ${b.bh.pmin.toFixed(0)}–${b.bh.pmax.toFixed(0)}%` : "rien"} / subit ${b.bt ? `${b.bt.move} ${b.bt.pmin.toFixed(0)}–${b.bt.pmax.toFixed(0)}%` : "rien"} · ${b.du.why}`)}">${rpSpr(o.sp, "xs")}→${rpSpr(b.m.sp, "xs")}<i class="${b.v >= 0.5 ? "good" : b.v < 0.25 ? "bad" : ""}">${b.v >= 0.5 ? "géré" : b.v < 0.25 ? "mal géré" : "moyen"}</i></span>`; }).join("");
+  const recRow = (r, i) => `<div class="rp-rec ${youS && r.S.every(f => youS.S.includes(f)) ? "you" : ""}"><b>#${i + 1}</b> ${listS(r.S, r.lead.P)}<span class="mute" style="font-size:12px">lead ${r.lead.P.map(f => SN(f.sp)).join(" + ")} · fond ${r.S.filter(f => !r.lead.P.includes(f)).map(f => SN(f.sp)).join(" + ")}</span><span class="rp-sc">${(r.s * 100).toFixed(0)}</span>${youS && r.S.every(f => youS.S.includes(f)) ? `<span class="pt-ic g">ton choix</span>` : ""}<div class="rp-whys">${why(r.S)}</div></div>`;
+  // --- tour par tour
+  const evLine = (e, T) => { const side = e.side === me ? "me" : "op", nm = `<b class="rp-${side}">${esc(SN(e.sp))}</b>`;
+    if (e.k === "move") { const parts = e.hits.map(h => `${esc(SN(h.sp))} <b>−${h.pct.toFixed(1)}%</b>${h.calc ? ` <span class="rp-calc ${h.fit}" title="calc avec les sets ${h.side === me ? "de ton équipe" : "les plus joués"} (boosts, météo, terrain, Coup d'Main pris en compte)">calc ${h.calc[0].toFixed(0)}–${h.calc[1].toFixed(0)}%${h.fit === "fort" ? " ↑ plus fort" : h.fit === "faible" ? " ↓ plus faible" : " ✓"}</span>` : ""}${h.eff >= 2 ? ` <span class="bad">×${h.eff}</span>` : h.eff && h.eff < 1 ? ` <span class="good">×${h.eff}</span>` : ""}${h.crit ? " 💥crit" : ""}`)
+        .concat(e.prot.map(t => `${esc(SN(t.sp))} 🛡 Protect`), e.miss.map(t => `${esc(SN(t.sp))} esquive`), e.imm.map(t => `${esc(SN(t.sp))} immunisé`));
+      return `<div class="rp-ev">${nm} ${mvChip(e.move)}${e.hh ? ` <span class="pt-ic">Coup d'Main</span>` : ""}${parts.length ? " → " + parts.join(" · ") : ""}</div>`; }
+    if (e.k === "in" && !e.forced) return `<div class="rp-ev mute">⇄ ${nm} entre</div>`;
+    if (e.k === "in") return `<div class="rp-ev mute">${nm} entre (remplacement)</div>`;
+    if (e.k === "faint") return `<div class="rp-ev"><span class="bad">✖ ${nm} K.O.</span></div>`;
+    if (e.k === "mega") return `<div class="rp-ev">💎 ${nm} méga-évolue</div>`;
+    if (e.k === "item" && e.used) return `<div class="rp-ev mute">${nm} : ${itemTag(e.item)} ${e.was && e.was !== e.item ? `(au lieu de ${esc(e.was || "?")} prévu)` : ""}</div>`;
+    if (e.k === "cant") return `<div class="rp-ev mute">${nm} ne peut pas agir (${e.why === "flinch" ? "apeuré" : "endormi"})</div>`;
+    if (e.k === "status" && e.s) return `<div class="rp-ev mute">${nm} ${e.s === "yawn" ? "s'endort au prochain tour (Yawn)" : e.s === "slp" ? "s'endort" : e.s}</div>`;
+    if (e.k === "perish") return `<div class="rp-ev">🎵 Perish Song : K.O. dans 3 tours</div>`;
+    return ""; };
+  const field = s => [s.wx ? { sand: "🌪 Tempête de sable", rain: "🌧 Pluie", sun: "☀ Soleil", snow: "❄ Neige" }[s.wx] : "", s.ter ? { grassy: "🌿 Champ Herbu", electric: "⚡ Champ Électrifié", psychic: "🔮 Champ Psychique", misty: "🌫 Champ Brumeux" }[s.ter] : ""].filter(Boolean).map(x => `<span class="pt-ic">${x}</span>`).join("");
+  const hpBar = (side, sp, s) => { const h = s.hp[side + ":" + sp] ?? 100; return `<span class="rp-act">${rpSpr(sp, "xs")}<i class="rp-hp"><u style="width:${Math.max(0, h)}%;background:${h > 50 ? "#1e9e5a" : h > 25 ? "#f0a020" : "#d23c31"}"></u></i><small>${h.toFixed(0)}%</small></span>`; };
+  const turnHtml = t => { const evs = t.ev.map(e => evLine(e, t)).filter(Boolean).join("");
+    return `<div class="rp-turn" id="rp-t${t.n}"><div class="rp-th"><b>${t.n ? "Tour " + t.n : "Début"}</b>${field(t.snap)}<span class="rp-acts">${t.snap.act[me].map(sp => hpBar(me, sp, t.snap)).join("")}<span class="mute">vs</span>${t.snap.act[op].map(sp => hpBar(op, sp, t.snap)).join("")}</span></div>
+      ${evs}${t.flags.map(f => `<div class="rp-flag s${f.sev}">${RP_SEV[f.sev]} ${esc(f.txt)}${rpAlts(f)}</div>`).join("")}${t.goods.map(g => `<div class="rp-flag good">✅ ${esc(g.txt)}</div>`).join("")}</div>`; };
+  // --- leçons pour l'équipe
+  const opDealt = Object.values(A.stat).filter(s => s.side === op && s.dealt > 0).sort((a, b) => b.dealt - a.dealt);
+  const surprises = A.turns.flatMap(t => t.ev.filter(e => e.k === "move" && e.side === op).flatMap(e => e.hits.filter(h => h.fit === "fort").map(h => ({ t: t.n, e, h }))));
+  const myWeak = A.turns.flatMap(t => t.ev.filter(e => e.k === "move" && e.side === me).flatMap(e => e.hits.filter(h => h.fit === "faible").map(h => ({ t: t.n, e, h }))));
+  const thrSp = [...new Set([...opDealt.slice(0, 3).map(s => s.sp), ...A.turns.flatMap(t => t.ev.filter(e => e.k === "faint" && e.side === me)).map(() => null)].filter(x => x != null))];
+  out.innerHTML = `
+    <div class="card"><h2>${esc(myName)} <span class="mute" style="font-weight:500">vs</span> ${esc(opName)} <span class="pt-ic ${won ? "g" : R.winner ? "r" : ""}" style="margin-left:8px">${won ? "Victoire" : R.winner ? "Défaite" : "?"}</span>
+      <span class="mute" style="font:500 12.5px Inter;margin-left:auto">${R.turns.length - 1} tours${rt ? ` · Elo ${rt[0]} → ${rt[1]}` : ""} · tu es <select id="rp-me"><option value="p1" ${me === "p1" ? "selected" : ""}>${esc(R.names.p1)}</option><option value="p2" ${me === "p2" ? "selected" : ""}>${esc(R.names.p2)}</option></select></span></h2>
+      <div class="mute" style="font-size:12px;margin-bottom:4px">${A.myTeam ? `Tes sets : équipe « ${esc(A.myTeam.name || "sans nom")} » (Mes équipes), set le plus joué pour les autres.` : "Aucune de tes équipes enregistrées ne correspond : sets les plus joués utilisés."} Style : ${isPerish() ? "Perish" : isTank() ? "Tanky" : "standard"}${perishNote(P)}</div>
+      <div class="rp-side"><span class="rp-lbl rp-me">Toi</span>${teamRow(me)}</div><div class="rp-side"><span class="rp-lbl rp-op">Lui</span>${teamRow(op)}</div></div>
+    <div class="grid2">
+      <div class="card c-yellow"><h2>Aperçu d'équipe : quoi amener ?</h2>
+        <p class="hint">Les 4 qui gèrent le mieux ses 6 Pokémon (calcs dans les deux sens, qui joue en premier, usage de chaque Pokémon)${P.perishOn ? ", avec un bonus pour Shadow Tag + Perish Song face aux non-Spectres" : ""}. Survole une flèche pour le détail.</p>
+        ${youS ? `<div class="rp-rec you"><b>Toi</b> ${listS(youS.S, P.actualLead)}<span class="mute" style="font-size:12px">lead ${P.actualLead.map(f => SN(f.sp)).join(" + ") || "?"}</span><span class="rp-sc">${(youS.s * 100).toFixed(0)}</span><div class="rp-whys">${why(youS.S)}</div></div>` : ""}
+        ${P.all.slice(0, 3).map(recRow).join("")}
+        ${P.opLead.length === 2 ? `<div class="rp-note">Son lead : <b>${P.opLead.map(f => SN(f.sp)).join(" + ")}</b>. Ton lead ${P.actualLead.map(f => SN(f.sp)).join(" + ")} : <b>${P.actualLeadS != null ? (P.actualLeadS * 100).toFixed(0) : "?"}</b>.
+          ${P.bestVsLead ? ` En connaissant son lead, le meilleur duo parmi tes 4 amenés était <b>${P.bestVsLead.P.map(f => SN(f.sp)).join(" + ")}</b> (${(P.bestVsLead.s * 100).toFixed(0)}).` : ""}</div>` : ""}
+      </div>
+      <div class="card c-red"><h2>Erreurs possibles <span class="mute" style="font:500 12px Inter;margin-left:6px">${sevList.length}</span></h2>
+        <p class="hint">Repérées automatiquement à partir des calcs et de ce qui s'est passé. Ce sont des pistes : la lecture du moment (prédiction, timer…) peut justifier un choix.</p>
+        ${sevList.length ? sevList.map(f => `<div class="rp-flag s${f.sev} link" data-rpt="${f.t}">${RP_SEV[f.sev]} <b>T${f.t}</b> ${esc(f.txt)}${rpAlts(f)}</div>`).join("") : `<div class="mute">Rien de flagrant.</div>`}
+        ${A.goods.length ? `<details style="margin-top:8px"><summary><b>Ce qui a bien marché</b> (${A.goods.length})</summary>${A.goods.map(g => `<div class="rp-flag good link" data-rpt="${g.t}">✅ <b>T${g.t}</b> ${esc(g.txt)}</div>`).join("")}</details>` : ""}
+      </div></div>
+    <div class="card c-teal"><h2>Pour ton équipe</h2>
+      <div class="rp-note"><b>Ses Pokémon qui t'ont fait le plus mal :</b> ${opDealt.slice(0, 4).map(s => `${rpSpr(s.sp, "xs")} ${esc(SN(s.sp))} <b>${s.dealt.toFixed(0)}%</b>${s.ko ? ` (${s.ko} K.O.)` : ""}`).join(" · ") || "—"}</div>
+      ${surprises.length ? `<div class="rp-note"><b>Plus fort que prévu</b> (son set est sans doute plus offensif que le set le plus joué) : ${surprises.slice(0, 5).map(x => `T${x.t} ${esc(SN(x.e.sp))} ${esc(x.e.move)} sur ${esc(SN(x.h.sp))} −${x.h.pct.toFixed(0)}% (calc ${x.h.calc[0].toFixed(0)}–${x.h.calc[1].toFixed(0)}%)`).join(" · ")}</div>` : ""}
+      ${myWeak.length ? `<div class="rp-note"><b>Moins fort que prévu</b> (ses Pokémon sont plus bulky que le set le plus joué) : ${myWeak.slice(0, 5).map(x => `T${x.t} ${esc(SN(x.e.sp))} ${esc(x.e.move)} sur ${esc(SN(x.h.sp))} −${x.h.pct.toFixed(0)}% (calc ${x.h.calc[0].toFixed(0)}–${x.h.calc[1].toFixed(0)}%)`).join(" · ")}</div>` : ""}
+      ${A.myTeam && thrSp.length ? `<button class="btn" id="rp-to-partner">Chercher des réponses à ${thrSp.map(SN).join(" + ")} (Partenaire idéal)</button>` : ""}
+    </div>
+    <div class="card"><h2>Tour par tour</h2><p class="hint">PV estimés au début de chaque tour. « calc » = fourchette attendue avec les sets connus : ✓ cohérent, ↑ plus fort, ↓ plus faible que prévu.</p>${A.turns.map(turnHtml).join("")}</div>`;
+  $("#rp-me").onchange = e => { RP.me = e.target.value; try { localStorage.setItem("vgcagg.myname", R.names[RP.me]); } catch (x) {} rpRun(); };
+  $$("[data-rpt]").forEach(b => b.onclick = () => { const t = $("#rp-t" + b.dataset.rpt); if (t) { t.scrollIntoView({ behavior: "smooth", block: "center" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1500); } });
+  const tp = $("#rp-to-partner"); if (tp) tp.onclick = () => { curTeam = A.myTeam; const gi = curTeam.mons.findIndex(m => m && spByKey[m.sp] === A.my6.find(sp => { const f = A.F0(me, sp); return f && f.mega; }));
+    PT = { ...PT, team: curTeam.id, mains: [Math.max(0, gi)], extra: thrSp.slice(), removed: [], cand: null, test: null, slot: null, n: 0 }; TAB = "partner"; go("teams"); openTeam(curTeam.id); };
+}
+const rpAlts = f => f.alts && f.alts.length ? `<div class="rp-alts"><b>Mieux :</b>${f.alts.map(a => `<div>→ ${esc(a)}</div>`).join("")}</div>` : "";
+function perishNote(P) { if (!P.perishOn) return ""; const g = P.theirs.filter(o => !P.trappable.includes(o)); return ` · ${P.trappable.length}/${P.theirs.length} de ses Pokémon piégeables par Shadow Tag${g.length ? ` (pas ${g.map(o => SPN[o.sp]).join(", ")})` : ""}`; }
+
+
 go(location.hash.slice(1) || "home", false, false);
 window.addEventListener("hashchange", () => { if (popFlag) { popFlag = false; return; } go(location.hash.slice(1) || "home", false, false); });
 </script>
