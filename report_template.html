@@ -181,6 +181,22 @@
   .rp-note { font-size:12.5px; margin:6px 0; line-height:1.9; }
   .rp-flag { font-size:12.5px; padding:5px 8px; border-radius:8px; margin:4px 0; background:#f3f5f8; } .rp-flag.s3 { background:#fdecea; } .rp-flag.s2 { background:#fff1e0; } .rp-flag.s1 { background:#fff9db; } .rp-flag.good { background:#e9f8ef; } .rp-flag.link { cursor:pointer; }
   .rp-alts { margin-top:4px; padding:4px 8px; background:#fff; border-left:3px solid #1e9e5a; border-radius:6px; font-size:12px; } .rp-alts b { color:#1e7a46; }
+  .rp-filters { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:4px 0 8px; } .rp-wr { margin-left:auto; font-size:13px; } .rp-wr b { font:700 16px var(--num); }
+  .seg { display:inline-flex; border:1.5px solid var(--line); border-radius:9px; overflow:hidden; } .seg button { border:0; background:#fff; padding:5px 10px; font:600 12px Inter; cursor:pointer; color:var(--mute); } .seg button.on { background:#1f2a37; color:#fff; }
+  .rp-rows { display:flex; flex-direction:column; gap:6px; max-height:620px; overflow:auto; padding-right:2px; }
+  .rp-row { display:grid; grid-template-columns:34px minmax(120px, 170px) 1fr 70px auto; align-items:center; gap:10px; background:#fff; border:1.5px solid var(--line); border-radius:12px; padding:6px 10px 6px 0; overflow:hidden; transition:transform .1s, box-shadow .1s; }
+  .rp-row:hover { transform:translateY(-1px); box-shadow:0 3px 10px rgba(20,40,80,.08); }
+  .rp-row.win { background:linear-gradient(90deg, #e7f8ee, #fff 45%); border-color:#bfe6cf; } .rp-row.loss { background:linear-gradient(90deg, #fdeaea, #fff 45%); border-color:#f1c4c1; }
+  .rp-res { align-self:stretch; display:flex; align-items:center; justify-content:center; font:800 15px Inter; color:#fff; background:#b8c2cf; margin:-6px 0; }
+  .rp-row.win .rp-res { background:#1e9e5a; } .rp-row.loss .rp-res { background:#d23c31; }
+  .rp-meta { display:flex; flex-direction:column; min-width:0; } .rp-meta b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13.5px; } .rp-meta span { font:500 11px Inter; color:var(--mute); }
+  .rp-teams { display:flex; flex-direction:column; gap:1px; min-width:0; } .rp-tm { display:flex; align-items:center; gap:1px; }
+  .rp-who { font:700 9.5px Inter; text-transform:uppercase; width:26px; color:var(--mute); } .rp-who.me { color:#2457b8; } .rp-who.op { color:#b3261e; }
+  .rp-ico { width:38px; height:38px; margin:-6px -3px; image-rendering:pixelated; } .rp-ico.out { opacity:.28; filter:grayscale(.6); } .rp-ico.ld { background:radial-gradient(circle, #c9f0d8 55%, transparent 58%); }
+  .rp-ico.mg { filter:drop-shadow(0 0 2px #a35cff); }
+  .rp-elo { display:flex; flex-direction:column; align-items:flex-end; font-size:11.5px; } .rp-elo b { font:700 14px var(--num); }
+  .rp-act2 { display:flex; align-items:center; gap:6px; }
+  @media (max-width: 760px) { .rp-row { grid-template-columns:28px 1fr auto; } .rp-teams { grid-column:2 / 4; } .rp-elo { display:none; } .rp-ico { width:32px; height:32px; } }
   .rp-glist { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:6px; max-height:340px; overflow:auto; } .rp-g { display:flex; align-items:center; gap:6px; border:1.5px solid var(--line); border-radius:9px; padding:4px 8px; background:#fff; font-size:12.5px; } .rp-g .btn { margin-left:auto; }
   .rp-turn { border-top:1px solid var(--line); padding:8px 0; transition:background .4s; } .rp-turn.flash { background:#fff4c2; }
   .rp-th { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; } .rp-acts { margin-left:auto; display:flex; align-items:center; gap:8px; }
@@ -3103,7 +3119,7 @@ function renderReplay() {
       <textarea id="rp-in" rows="8" placeholder="… Turn 1 … Gengar used Sludge Bomb! …" style="width:100%;margin-top:8px;font:12px ui-monospace,monospace"></textarea>
       <div class="row" style="margin-top:8px;gap:8px"><button class="btn" id="rp-go">Analyser</button><span id="rp-msg" class="mute" style="font-size:12.5px"></span></div></div>
       <div class="card c-teal"><h2>Mes parties</h2>
-        <p class="hint">Récupère automatiquement tes replays publics Showdown (ceux que l'extension Battle History envoie si « Automatically upload replays » est activé), ou importe le fichier d'export de l'extension.</p>
+        <p class="hint">Récupère automatiquement tes replays publics Showdown (l'extension Battle History les enregistre si « Always Save Replays » est activé dans ses réglages ⚙), ou importe son fichier « Export Battles » (.json).</p>
         <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f">Pseudo Showdown <input id="rp-user" style="width:170px" value="${esc(localStorage.getItem("vgcagg.myname") || "")}"></label>
           <button class="btn" id="rp-fetch">Charger mes replays</button>
           <label class="btn ghost" style="cursor:pointer">Importer l'export de l'extension<input type="file" id="rp-file" accept=".json,.txt,.log" hidden multiple></label>
@@ -3114,9 +3130,9 @@ function renderReplay() {
     $("#rp-go").onclick = () => { RP.raw = $("#rp-in").value; RP.me = null; rpRun(); };
     $("#rp-load").onclick = async () => { $("#rp-msg").textContent = "Chargement…"; try { $("#rp-in").value = await rpLoadUrl($("#rp-url").value); $("#rp-msg").textContent = ""; RP.raw = $("#rp-in").value; RP.me = null; rpRun(); } catch (e) { $("#rp-msg").textContent = e.message; } };
     $("#rp-fetch").onclick = () => rpFetchGames(true);
-    $("#rp-file").onchange = async e => { let n = 0; for (const f of e.target.files) { const txt = await f.text(); n += rpImportExport(txt, f.name); } $("#rp-gmsg").textContent = n ? `${n} partie(s) importée(s).` : "Aucune partie reconnue dans ce fichier : envoie-moi un extrait du fichier pour que j'adapte la lecture."; rpGamesList(); e.target.value = ""; };
+    $("#rp-file").onchange = async e => { let n = 0; for (const f of e.target.files) { const txt = await f.text(); n += rpImportExport(txt, f.name); } $("#rp-gmsg").textContent = n ? `${n} partie(s) importée(s).` : "Aucune partie reconnue dans ce fichier : envoie-moi un extrait du fichier pour que j'adapte la lecture."; rpGamesList(); rpHydrate(); e.target.value = ""; };
     $("#rp-batch").onclick = () => rpBatch();
-    if (localStorage.getItem("vgcagg.myname")) rpFetchGames(false);
+    if (localStorage.getItem("vgcagg.myname")) rpFetchGames(false); else { rpGamesList(); rpHydrate(); }
     $("#rp-saved").onchange = e => { const r = RP.list.find(x => x.id === e.target.value); if (r) { $("#rp-in").value = r.raw; RP.raw = r.raw; RP.me = null; rpRun(); } };
   }
   $("#rp-saved").innerHTML = `<option value="">Replays analysés (${RP.list.length})…</option>` + RP.list.map(x => `<option value="${esc(x.id)}">${esc(x.title)} · ${new Date(x.at).toLocaleDateString("fr-FR")}</option>`).join("");
@@ -3137,16 +3153,22 @@ async function rpFetchGames(manual) {
     RPG.games.sort((a, b) => (b.at || 0) - (a.at || 0)); rpGamesSave();
     msg.textContent = `${RPG.games.filter(g => g.src === "ps").length} replay(s) public(s) trouvé(s)${added ? `, dont ${added} nouveau(x)` : ""}. Les replays privés n'apparaissent pas.`;
   } catch (e) { msg.textContent = "Showdown ne répond pas : réessaie plus tard."; }
-  rpGamesList();
+  rpGamesList(); rpHydrate();
 }
 // lecture tolérante de l'export : on cherche tous les logs de combat (texte avec |turn| ou « Turn 1 ») et les identifiants de replay
 function rpImportExport(txt, fname) {
   let n = 0; const seen = new Set();
   const take = (log, meta = {}) => { if (typeof log !== "string" || log.length < 200) return; if (!/\|turn\||\nTurn 1\n/.test(log)) return; const id = meta.id || ("file-" + (log.match(/\|t:\|(\d+)/) || [])[1] || log.length + "-" + log.slice(0, 40));
     const ck = log.length + ":" + log.slice(0, 120) + log.slice(-120); if (seen.has(id) || seen.has(ck) || RPG.games.some(g => g.ck === ck)) return; seen.add(id); seen.add(ck); const pl = [...log.matchAll(/\|player\|p[12]\|([^|]+)\|/g)].map(m => m[1]); const t = +((log.match(/\|t:\|(\d+)/) || [])[1] || 0) * 1000;
-    n += rpAddGame({ id, ck, src: "file", log, at: meta.at || t || Date.now(), players: pl.length ? [...new Set(pl)] : meta.players || [], fmt: (log.match(/\|tier\|([^\n]+)/) || [])[1] || "" }); };
+    n += rpAddGame({ id, ck, src: "file", log, at: meta.at || t || Date.now(), players: pl.length ? [...new Set(pl)] : meta.players || [], fmt: (log.match(/\|tier\|([^\n]+)/) || [])[1] || meta.fmt || "", meName: meta.meName, replay: meta.replay }); };
   const walk = (o, depth = 0) => { if (depth > 8 || o == null) return; if (typeof o === "string") { take(o); const ids = o.match(/gen\d[a-z0-9]+-\d{6,}/g); if (ids) ids.forEach(id => n += rpAddGame({ id, src: "ps", at: 0, players: [] })); return; }
     if (Array.isArray(o)) { o.forEach(x => walk(x, depth + 1)); return; }
+    // export de « Pokémon Showdown Battle History » : tableau d'objets { content (texte du combat), user, opponent, format, replayUrl, timestampUTC }
+    if (typeof o === "object" && !Array.isArray(o) && typeof o.content === "string") { const rid = (String(o.replayUrl || "").match(/([a-z0-9]+-\d{6,})/) || [])[1];
+      if (o.user && !localStorage.getItem("vgcagg.myname")) try { localStorage.setItem("vgcagg.myname", o.user); } catch (e) {}
+      take(o.content, { id: rid || "bh-" + (o.timestampUTC || o.timestamp || ""), at: o.timestampUTC ? Date.parse(o.timestampUTC) : 0, players: [o.user, o.opponent].filter(Boolean), fmt: o.format, meName: o.user, replay: rid });
+      if (rid && !seen.has(rid) && !RPG.games.some(g => g.id === rid)) n += rpAddGame({ id: rid, src: "ps", at: o.timestampUTC ? Date.parse(o.timestampUTC) : 0, players: [o.user, o.opponent].filter(Boolean), fmt: o.format, meName: o.user });
+      return; }
     if (typeof o === "object") { const log = o.log || o.battleLog || o.inputLog || o.logs; if (typeof log === "string") take(log, { id: o.id || o.replayId || o.roomid, at: o.date ? +new Date(o.date) : o.timestamp, players: o.players });
       else if (Array.isArray(log) && log.every(x => typeof x === "string")) take(log.join("\n"), { id: o.id || o.roomid });
       Object.values(o).forEach(v => walk(v, depth + 1)); } };
@@ -3154,14 +3176,56 @@ function rpImportExport(txt, fname) {
   RPG.games.sort((a, b) => (b.at || 0) - (a.at || 0)); rpGamesSave(); return n;
 }
 async function rpGameLog(g) { if (g.log) return g.log; const r = await fetch(`https://replay.pokemonshowdown.com/${g.id}.json`); const j = await r.json(); g.log = j.log; return g.log; }
+// résumé léger d'une partie (équipes, amenés, leads, résultat, Elo) — gardé en cache pour la liste
+function rpSummary(log) {
+  const R = rpParse(log); if (R.turns.length < 2) return null; const me = rpGuessMe(R), op = me === "p1" ? "p2" : "p1";
+  const seen = { p1: [], p2: [] }; R.turns.forEach(T => T.ev.forEach(e => { if (e.k === "in" && e.sp != null && !seen[e.side].includes(e.sp)) seen[e.side].push(e.sp); }));
+  const lead = s => R.turns[0].ev.filter(e => e.k === "in" && e.side === s).map(e => e.sp).slice(0, 2);
+  const K = arr => arr.filter(x => x != null).map(x => SPK[x]), team = s => K([...new Set(R.teams[s].map(rpSp))]);
+  const mega = s => { const e = R.turns.flatMap(T => T.ev).find(x => x.k === "mega" && x.side === s); return e && e.sp != null ? SPK[e.sp] : null; };
+  const rt = R.rating[R.names[me]] || Object.entries(R.rating).find(([k]) => k.toLowerCase() === (R.names[me] || "").toLowerCase())?.[1];
+  return { me: R.names[me], opp: R.names[op], won: R.winner ? R.winner.toLowerCase() === (R.names[me] || "").toLowerCase() : null, turns: R.turns.length - 1,
+    mt: team(me), ot: team(op), mb: K(seen[me]), ob: K(seen[op]), ml: K(lead(me)), ol: K(lead(op)), mm: mega(me), om: mega(op), rt: rt || null, fmt: R.fmt };
+}
+let RPF = { res: "all", mine: [], theirs: [], q: "" };
+async function rpHydrate() {
+  const todo = RPG.games.filter(g => !g.sum && !g.sumFail).slice(0, 80); if (!todo.length) return; let k = 0;
+  const work = async () => { while (todo.length) { const g = todo.shift(); try { const log = await rpGameLog(g); g.sum = rpSummary(log); if (!g.sum) g.sumFail = 1; if (g.src === "ps") delete g.log; } catch (e) { g.sumFail = 1; } if (++k % 4 === 0) { rpGamesSave(); rpGamesList(); } } };
+  await Promise.all([work(), work(), work()]); rpGamesSave(); rpGamesList();
+}
 function rpGamesList() {
-  const el = $("#rp-games"); if (!el) return; const user = (localStorage.getItem("vgcagg.myname") || "").toLowerCase(), done = new Set(RP.list.map(x => x.gid).filter(Boolean));
+  const el = $("#rp-games"); if (!el) return;
   if (!RPG.games.length) { el.innerHTML = `<div class="mute" style="font-size:12.5px">Aucune partie pour l'instant.</div>`; return; }
-  el.innerHTML = `<div class="rp-glist">${RPG.games.slice(0, 60).map(g => { const pl = g.players || [], meN = (g.meName || user || "").toLowerCase(), hasMe = pl.some(p => p.toLowerCase() === meN), res = g.res;
-    const opp = hasMe ? pl.find(p => p.toLowerCase() !== meN) || "?" : pl.join(" vs ") || "?";
-    return `<div class="rp-g"><span class="mute" style="font:500 11px var(--num)">${g.at ? new Date(g.at).toLocaleDateString("fr-FR") : "—"}</span><b>${hasMe ? "vs " : ""}${esc(opp)}</b><span class="mute" style="font-size:11px">${esc((g.fmt || "").replace(/^\[Gen 9 Champions\] /, ""))}</span>
-      ${res ? `<span class="pt-ic ${res === "W" ? "g" : "r"}">${res === "W" ? "victoire" : "défaite"}</span>` : ""}${g.nflags != null ? `<span class="pt-ic ${g.nflags ? "y" : "g"}">${g.nflags} erreur(s)</span>` : ""}${!done.has(g.id) && g.nflags == null ? `<span class="pt-ic">nouveau</span>` : ""}
-      <button class="btn sm" data-rpg="${esc(g.id)}">Analyser</button></div>`; }).join("")}</div>`;
+  const has = (arr, keys) => keys.every(k => arr.includes(k));
+  const list = RPG.games.filter(g => { const S = g.sum; if (RPF.res !== "all" && (!S || (RPF.res === "W") !== !!S.won || S.won == null)) return false;
+    if (RPF.mine.length && (!S || !has(S.mt, RPF.mine))) return false; if (RPF.theirs.length && (!S || !has(S.ot, RPF.theirs))) return false;
+    if (RPF.q && !((S && S.opp) || (g.players || []).join(" ")).toLowerCase().includes(RPF.q.toLowerCase())) return false; return true; });
+  const done = list.filter(g => g.sum && g.sum.won != null), w = done.filter(g => g.sum.won).length;
+  const icon = (key, cls = "", title = "") => { const i = spByKey[key]; return i == null ? "" : `<img class="rp-ico ${cls}" src="${sprite(i)}" title="${esc(SPN[i] + title)}" onerror="this.style.visibility='hidden'">`; };
+  const team = (t, b, l, mg) => (t || []).map(k => icon(k, `${(b || []).includes(k) ? "in" : "out"} ${(l || []).includes(k) ? "ld" : ""} ${mg === k ? "mg" : ""}`, (l || []).includes(k) ? " · lead" : (b || []).includes(k) ? " · amené" : " · pas amené")).join("");
+  const chips = (arr, kind) => arr.map(k => `<span class="pt-thr">${icon(k)}${esc(SPN[spByKey[k]] || k)}<button data-rpfrm="${kind}|${k}">×</button></span>`).join("");
+  const pending = RPG.games.filter(g => !g.sum && !g.sumFail).length;
+  el.innerHTML = `<div class="rp-filters">
+      <div class="seg" id="rpf-res">${[["all", "Toutes"], ["W", "Victoires"], ["L", "Défaites"]].map(([v, l]) => `<button class="${RPF.res === v ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</div>
+      <label class="f">Mon équipe a <input id="rpf-mine" placeholder="+ Pokémon" style="width:120px"></label>${chips(RPF.mine, "mine")}
+      <label class="f">Son équipe a <input id="rpf-theirs" placeholder="+ Pokémon" style="width:120px"></label>${chips(RPF.theirs, "theirs")}
+      <input id="rpf-q" placeholder="Adversaire…" value="${esc(RPF.q)}" style="width:130px">
+      <span class="rp-wr">${done.length ? `<b class="${w / done.length >= 0.5 ? "good" : "bad"}">${Math.round(100 * w / done.length)}%</b> · ${w}V – ${done.length - w}D` : ""} <span class="mute">${list.length} partie(s)${pending ? ` · ${pending} en lecture…` : ""}</span></span></div>
+    <div class="rp-rows">${list.slice(0, 120).map(g => { const S = g.sum, cls = !S || S.won == null ? "" : S.won ? "win" : "loss";
+      const d = g.at ? new Date(g.at) : null, opp = S ? S.opp : (g.players || []).filter(p => p.toLowerCase() !== (localStorage.getItem("vgcagg.myname") || "").toLowerCase()).join(" vs ") || "?";
+      const diff = S && S.rt ? S.rt[1] - S.rt[0] : null;
+      return `<div class="rp-row ${cls}">
+        <div class="rp-res">${S && S.won != null ? (S.won ? "V" : "D") : "·"}</div>
+        <div class="rp-meta"><b>${esc(opp)}</b><span>${d ? d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" }) + " · " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : ""}${S ? ` · ${S.turns} tours` : ""}</span></div>
+        <div class="rp-teams">${S ? `<div class="rp-tm"><span class="rp-who me">Toi</span>${team(S.mt, S.mb, S.ml, S.mm)}</div><div class="rp-tm"><span class="rp-who op">Lui</span>${team(S.ot, S.ob, S.ol, S.om)}</div>` : `<span class="mute" style="font-size:12px">${g.sumFail ? "replay indisponible" : "lecture…"}</span>`}</div>
+        <div class="rp-elo">${S && S.rt ? `<b>${S.rt[1]}</b><span class="${diff >= 0 ? "good" : "bad"}">${diff >= 0 ? "+" : ""}${diff}</span>` : ""}</div>
+        <div class="rp-act2">${g.nflags != null ? `<span class="pt-ic ${g.nflags ? "y" : "g"}" title="erreurs repérées (orange et rouge)">${g.nflags} ⚠</span>` : ""}<button class="btn sm" data-rpg="${esc(g.id)}">Analyser</button></div></div>`; }).join("")}</div>
+    <div class="mute" style="font-size:11px;margin-top:4px">Icônes pâles = pas amenés · fond vert = lead · halo violet = a méga-évolué</div>`;
+  $$("#rpf-res button").forEach(b => b.onclick = () => { RPF.res = b.dataset.v; rpGamesList(); });
+  attachSpeciesPicker($("#rpf-mine"), v => { const i = findSp(v); if (i != null && !RPF.mine.includes(SPK[i])) RPF.mine.push(SPK[i]); rpGamesList(); });
+  attachSpeciesPicker($("#rpf-theirs"), v => { const i = findSp(v); if (i != null && !RPF.theirs.includes(SPK[i])) RPF.theirs.push(SPK[i]); rpGamesList(); });
+  $$("[data-rpfrm]").forEach(b => b.onclick = () => { const [k, sp] = b.dataset.rpfrm.split("|"); RPF[k] = RPF[k].filter(x => x !== sp); rpGamesList(); });
+  const q = $("#rpf-q"); q.onchange = () => { RPF.q = q.value.trim(); rpGamesList(); };
   $$("[data-rpg]").forEach(b => b.onclick = async () => { const g = RPG.games.find(x => x.id === b.dataset.rpg); b.textContent = "…"; try { const log = await rpGameLog(g); $("#rp-in").value = log; RP.raw = log; RP.me = null; RP.gid = g.id; rpRun(); $("#rp-out").scrollIntoView({ behavior: "smooth" }); } catch (e) { b.textContent = "indisponible"; } });
 }
 // bilan : winrate par lead, contre chaque Pokémon adverse, erreurs les plus fréquentes
@@ -3169,7 +3233,7 @@ async function rpBatch() {
   const msg = $("#rp-gmsg"), rows = []; const list = RPG.games.slice(0, 40);
   for (let i = 0; i < list.length; i++) { const g = list[i]; msg.textContent = `Analyse ${i + 1}/${list.length}…`;
     try { const log = await rpGameLog(g), R = rpParse(log); if (R.turns.length < 2) continue; const me = rpGuessMe(R), A = rpAnalyze(R, me);
-      const won = R.winner ? R.winner.toLowerCase() === (R.names[me] || "").toLowerCase() : null; g.meName = R.names[me]; g.res = won == null ? null : won ? "W" : "L"; g.nflags = A.flags.filter(f => f.sev >= 2).length;
+      const won = R.winner ? R.winner.toLowerCase() === (R.names[me] || "").toLowerCase() : null; g.meName = R.names[me]; if (!g.sum) g.sum = rpSummary(log); g.res = won == null ? null : won ? "W" : "L"; g.nflags = A.flags.filter(f => f.sev >= 2).length;
       rows.push({ g, won, A }); } catch (e) { console.warn(e); } }
   rpGamesSave(); rpGamesList(); msg.textContent = `${rows.length} partie(s) analysée(s).`;
   const agg = (keyf) => { const m = new Map(); rows.forEach(r => [].concat(keyf(r)).forEach(k => { if (k == null) return; const x = m.get(k) || { k, n: 0, w: 0 }; x.n++; if (r.won) x.w++; m.set(k, x); })); return [...m.values()].sort((a, b) => b.n - a.n); };
