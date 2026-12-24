@@ -197,6 +197,15 @@
   .rp-elo { display:flex; flex-direction:column; align-items:flex-end; font-size:11.5px; } .rp-elo b { font:700 14px var(--num); }
   .rp-act2 { display:flex; align-items:center; gap:6px; }
   @media (max-width: 760px) { .rp-row { grid-template-columns:28px 1fr auto; } .rp-teams { grid-column:2 / 4; } .rp-elo { display:none; } .rp-ico { width:32px; height:32px; } }
+  .rp-key { border-radius:10px; padding:8px 10px; margin:6px 0; font-size:12.5px; } .rp-key.bad { background:#fdecea; } .rp-key.good { background:#e9f8ef; }
+  .rp-plan { background:#f2f6ff; border:1.5px solid #c9d8f5; border-radius:10px; padding:8px 12px; margin:8px 0; font-size:12.5px; line-height:1.7; }
+  .rp-lp { display:flex; align-items:center; gap:4px; font-size:12.5px; } .rp-lp span { margin-left:auto; font:700 13px var(--num); }
+  .rp-thr td { font-size:12px; vertical-align:middle; } .rp-thr .rp-ico { width:32px; height:32px; }
+  .rp-weeks { display:flex; gap:8px; overflow:auto; margin:8px 0; } .rp-wk { display:flex; flex-direction:column; align-items:center; border:1.5px solid var(--line); border-radius:10px; padding:6px 10px; background:#fff; min-width:110px; font-size:11px; } .rp-wk b { font:700 18px var(--num); }
+  .dr-card { border:1.5px solid var(--line); border-radius:12px; padding:10px 12px; background:#fff; } .dr-scene { font:600 12px var(--num); color:#2457b8; } .dr-ask { font-size:14px; font-weight:600; margin:6px 0 8px; }
+  .dr-opts { display:flex; flex-direction:column; gap:6px; } .dr-opt { color:var(--ink, #1f2a37); text-align:left; border:1.5px solid var(--line); background:#f8fafc; border-radius:10px; padding:8px 10px; font:600 13px Inter; cursor:pointer; }
+  .dr-opt:hover:not([disabled]) { border-color:#2f6fe0; background:#f2f6ff; } .dr-opt small { display:block; font-weight:500; color:var(--mute); margin-top:2px; }
+  .dr-opt[disabled] { cursor:default; color:var(--ink, #1f2a37); } .dr-opt.ok { border-color:#1e9e5a; background:#e9f8ef; } .dr-opt.ko { border-color:#d23c31; background:#fdecea; } .dr-opt.dim { opacity:.6; }
   .rp-glist { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:6px; max-height:340px; overflow:auto; } .rp-g { display:flex; align-items:center; gap:6px; border:1.5px solid var(--line); border-radius:9px; padding:4px 8px; background:#fff; font-size:12.5px; } .rp-g .btn { margin-left:auto; }
   .rp-turn { border-top:1px solid var(--line); padding:8px 0; transition:background .4s; } .rp-turn.flash { background:#fff4c2; }
   .rp-th { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; } .rp-acts { margin-left:auto; display:flex; align-items:center; gap:8px; }
@@ -2925,6 +2934,8 @@ function rpAnalyze(R, me) {
   let lastProt = {}, perishFlagged = false, endgameFlagged = false, windowFlagged = -9;
   const SN = sp => sp == null ? "?" : SPN[sp];
   const add = (arr, t, sev, txt, extra = {}) => arr.push({ t, sev, txt, ...extra });
+  const scene = (snapX, n) => { const h = (side, sp) => `${SN(sp)} ${Math.round(snapX.hp[key(side, sp)] ?? 100)}%`;
+    return `Tour ${n} · toi : ${snapX.act[me].filter(x => x != null).map(sp => h(me, sp)).join(" + ") || "?"} · lui : ${snapX.act[op].filter(x => x != null).map(sp => h(op, sp)).join(" + ") || "?"}${snapX.wx ? " · " + { sand: "tempête de sable", rain: "pluie", sun: "soleil", snow: "neige" }[snapX.wx] : ""}${snapX.ter ? " · champ " + snapX.ter : ""}`; };
   for (const T of R.turns) {
     const snap = { act: { p1: st.act.p1.slice(), p2: st.act.p2.slice() }, hp: { ...st.hp }, wx: st.wx, ter: st.ter, fnt: { ...st.fnt } };
     const acts = { p1: {}, p2: {} }, takenTurn = {}, killedBy = {}, order = [];
@@ -2971,7 +2982,7 @@ function rpAnalyze(R, me) {
       if (!a || !me_f) continue;
       if (a.type === "move") { const e = a.ev;
         // attaque dans une immunité
-        e.imm.forEach(t => add(tf, T.n, 3, `${SN(sp)} : ${e.move} sur ${SN(t.sp)}, qui est immunisé. Coup perdu.`));
+        e.imm.forEach(t => add(tf, T.n, 3, `${SN(sp)} : ${e.move} sur ${SN(t.sp)}, qui est immunisé. Coup perdu.`, { sure: true }));
         // meilleur choix possible au moment de choisir (hors Protect adverse, imprévisible)
         if (rpDmg(e.move) && oppAct.length) {
           const tgt = [...e.hits, ...e.prot, ...e.miss].filter(t => t.side === op).map(t => t.sp);
@@ -2982,14 +2993,14 @@ function rpAnalyze(R, me) {
             for (const sps of sets2) { const v = val(mv, sps); if (!alt || v > alt.v) alt = { mv, v, sps }; } }
           // KO raté : une autre option mettait K.O. à coup sûr et l'attaque choisie non
           const usedKO = tgt.some(o => { const d0 = F(op, o); const d = d0 && damage(me_f, d0, e.move, condS()); return d && !d.imm && d.pmin >= hpS(op, o); });
-          let koAlt = null; for (const mv of dmgMoves(me_f)) for (const o of oppAct) { const d0 = F(op, o); const d = d0 && damage(me_f, d0, mv, { ...condS(), spread: !!MVI[mv][6] && oppAct.length > 1 }); if (d && !d.imm && d.pmin >= hpS(op, o) && !(mv === e.move && tgt.includes(o))) { koAlt ||= { mv, o, d }; } }
+          let koAlt = null; for (const mv of dmgMoves(me_f)) for (const o of oppAct) { const d0 = F(op, o); const d = d0 && damage(me_f, d0, mv, { ...condS(), spread: !!MVI[mv][6] && oppAct.length > 1 }); if (mv !== e.move && d && !d.imm && d.pmin >= hpS(op, o) + 5) { koAlt ||= { mv, o, d }; } }
           const didKO = e.hits.some(h => h.kill);
           if (didKO) {}
           else if (!usedKO && koAlt && !e.hits.some(h => killedBy[key(h.side, h.sp)])) add(tf, T.n, 2, `${SN(sp)} : ${e.move} ne mettait K.O. personne.`, { alts: [`${koAlt.mv} sur ${SN(koAlt.o)} : K.O. à coup sûr (${koAlt.d.pmin.toFixed(0)}–${koAlt.d.pmax.toFixed(0)}% pour ~${hpS(op, koAlt.o).toFixed(0)}% de PV restants).`] });
           else if (alt && alt.v >= used + 20 && alt.v >= used * 1.4 && !usedKO) add(tf, T.n, 1, `${SN(sp)} : ${e.move}${tgt.length ? " sur " + tgt.map(SN).join(" + ") : ""} ≈ ${used.toFixed(0)}% de dégâts attendus.`, { alts: [`${alt.mv} sur ${alt.sps.map(SN).join(" + ")} : ≈ ${alt.v.toFixed(0)}%.`] });
         }
         // Protect deux tours de suite
-        if (["Protect", "Detect"].includes(e.move) && lastProt[sp] === T.n - 1) add(tf, T.n, 1, `${SN(sp)} : Protect deux tours de suite (1 chance sur 3 de réussir).`);
+        if (["Protect", "Detect"].includes(e.move) && lastProt[sp] === T.n - 1) add(tf, T.n, 1, `${SN(sp)} : Protect deux tours de suite (1 chance sur 3 de réussir).`, { sure: true });
         if (["Protect", "Detect"].includes(e.move)) { lastProt[sp] = T.n; const blocked = order.filter(o => o.side === op && o.prot.some(t => t.side === me && t.sp === sp)).length; if (blocked) add(tg, T.n, 0, `${SN(sp)} : Protect a bloqué ${blocked} attaque${blocked > 1 ? "s" : ""}.`); }
         // Yawn inutile
         if (e.move === "Yawn" && e.prot.length) add(tf, T.n, 0, `${SN(sp)} : Yawn bloqué par Protect.`);
@@ -3012,7 +3023,9 @@ function rpAnalyze(R, me) {
           const bench = [...st.seen[me]].filter(b => b !== sp && !myAct.includes(b) && !st.fainted.has(key(me, b)));
           const sw = bench.map(b => { const f = F(me, b), d = f && damage(F(op, kb.by.sp), f, kb.by.move, { ...condS(), helping: kb.by.hh }); return { b, d }; }).filter(x => x.d).sort((x, y) => (x.d.imm ? -1 : x.d.pmax) - (y.d.imm ? -1 : y.d.pmax))[0];
           if (sw) alts.push(`Switch vers ${SN(sw.b)} : ${sw.d.imm ? "immunisé à" : `≈ ${sw.d.pmin.toFixed(0)}–${sw.d.pmax.toFixed(0)}% de`} ${kb.by.move}.`);
-          add(tf, T.n, tgtSlp ? 3 : 2, `${SN(sp)} (~${hp0.toFixed(0)}% PV) est resté face à ${SN(kb.by.sp)} : ${bh.move} lui faisait ${bh.pmin.toFixed(0)}–${bh.pmax.toFixed(0)}%${first ? " et il joue avant" : ""}. Mis K.O. par ${kb.by.move}.${tgtSlp ? " Il attaquait une cible endormie." : ""}`, { alts });
+          const q = { scene: scene(snap, T.n), ask: `${SN(sp)} (~${hp0.toFixed(0)}% PV) fait face à ${SN(kb.by.sp)} (${bh.move} : ${bh.pmin.toFixed(0)}–${bh.pmax.toFixed(0)}%${first ? ", et il joue avant" : ""}). Que fait ${SN(sp)} ?`,
+            opts: [{ t: `${a.ev.move} (ton choix)`, ok: false, why: `Mis K.O. par ${kb.by.move} avant d'avoir servi.` }].concat(hasProt ? [{ t: "Protect", ok: protOk, why: alts[0] }] : [], sw ? [{ t: `Switch vers ${SN(sw.b)}`, ok: !protOk, why: `${SN(sw.b)} : ${sw.d.imm ? "immunisé" : `${sw.d.pmin.toFixed(0)}–${sw.d.pmax.toFixed(0)}%`} sur ${kb.by.move}.` }] : []) };
+          add(tf, T.n, tgtSlp ? 3 : 2, `${SN(sp)} (~${hp0.toFixed(0)}% PV) est resté face à ${SN(kb.by.sp)} : ${bh.move} lui faisait ${bh.pmin.toFixed(0)}–${bh.pmax.toFixed(0)}%${first ? " et il joue avant" : ""}. Mis K.O. par ${kb.by.move}.${tgtSlp ? " Il attaquait une cible endormie." : ""}`, { alts, sure: true, q: q.opts.length > 1 ? q : null });
         }
       }
     }
@@ -3039,7 +3052,12 @@ function rpAnalyze(R, me) {
             if (cO + Math.min(cKeep, 100) < tk * 0.8 || immTxt.length) alts.push(`Faire entrer ${SN(sp)} à la place ${/^[AEIOUYH]/i.test(SN(other)) ? "d'" : "de "}${SN(other)} (et garder ${SN(outX.sp)}) : ${SN(sp)} aurait pris ≈ ${cO.toFixed(0)}%${immTxt.length ? ` (immunisé à ${immTxt.join(", ")})` : ""} au lieu de ${tk.toFixed(0)}%, ${SN(outX.sp)} ≈ ${cKeep.toFixed(0)}% sur ${hitsOn.map(x => x.o.move).join(", ")}${drop ? `, et ${SN(other)} sort en effaçant sa baisse de stats (Intimidate…)` : ""}.`); } }
         const partner = myAct.find(x => x !== (outX && outX.sp)); const fo = order.find(o => o.side === op && o.move === "Fake Out" && o.hits.some(h => h.side === me && h.sp === partner));
         if (fo && partner != null) alts.push(`${SN(fo.sp)} avait encore Fake Out (1er tour sur le terrain) : ${SN(partner)} pouvait faire Protect pour ne pas perdre son tour.`);
-        add(tf, T.n, died ? 3 : 2, `Switch sur ${SN(sp)} : ${died ? "mis K.O. en entrant" : `a perdu ${tk.toFixed(0)}% en entrant`} (${what}).`, { alts });
+        // question : la meilleure alternative selon un ordre simple (autre emplacement immunisé > Protect sûr > rester > banc)
+        let q = null;
+        if (outX && alts.length) { const pick = alts.find(a => /à la place (de |d')/.test(a) && /immunisé/.test(a)) || alts.find(a => /^Garder .* Protect/.test(a) && !/1 chance sur 3/.test(a)) || alts.find(a => /^Faire entrer/.test(a)) || alts.find(a => /^Garder .* attaquer/.test(a) && !/risque/.test(a)) || alts[0];
+          q = { scene: scene(snap, T.n), ask: `Ce tour-là, tu as fait sortir ${SN(outX.sp)} pour ${SN(sp)}. Quelle était la meilleure option ?`,
+            opts: [{ t: `Switch ${SN(outX.sp)} → ${SN(sp)} (ton choix)`, ok: false, why: `${SN(sp)} ${died ? "est tombé en entrant" : `a perdu ${tk.toFixed(0)}%`} (${what}).` }, ...alts.filter(a => !/^.*avait encore Fake Out/.test(a)).map(a => ({ t: a.replace(/ :.*$/, ""), ok: a === pick, why: a }))] }; }
+        add(tf, T.n, died ? 3 : 2, `Switch sur ${SN(sp)} : ${died ? "mis K.O. en entrant" : `a perdu ${tk.toFixed(0)}% en entrant`} (${what}).`, { alts, sure: true, q });
       } else if (hitsOn.length && tk < 25) add(tg, T.n, 0, `Bon switch sur ${SN(sp)} : seulement ${tk.toFixed(0)}% pris (${hitsOn.map(({ o }) => o.move).join(", ")}).`);
     }
     // --- Perish : piège possible ?
@@ -3052,7 +3070,10 @@ function rpAnalyze(R, me) {
         if (!ghosts.length && oppLeft <= oppAct.length && myLeft > myAct.length && !endgameFlagged) { endgameFlagged = true;
           const partnerP = myAct.find(x => x !== perishUser), back = [...st.seen[me]].filter(b => !myAct.includes(b) && !st.fainted.has(key(me, b)) && (snap.hp[key(me, b)] ?? 100) > 0);
           const fp = partnerP != null && F(me, partnerP), pProt = fp && fp.moves.some(m => ["Protect", "Detect"].includes(m)), uProt = F(me, perishUser).moves.some(m => ["Protect", "Detect"].includes(m));
-          add(tf, T.n, 3, `Fin de partie : il ne leur reste que ${oppAct.map(SN).join(" + ")} et ils n'ont plus personne derrière. Perish Song gagnait la partie : ils ne peuvent pas échapper au compteur.`, { alts: [
+          const did = (acts[me][perishUser] && acts[me][perishUser].ev && acts[me][perishUser].ev.move) || "attaquer";
+          const qP = { scene: scene(snap, T.n), ask: `Il ne leur reste que ${oppAct.map(SN).join(" + ")}, plus personne derrière. Toi, tu as encore ${myLeft - myAct.length} Pokémon en réserve. Que fait ${SN(perishUser)} ?`,
+            opts: [{ t: `${did} (ton choix)`, ok: false, why: "La partie reste ouverte aux dégâts et aux coups critiques." }, { t: "Perish Song", ok: true, why: "Ils ne peuvent pas échapper au compteur : dans 3 tours, leurs 2 derniers Pokémon tombent, et tu remplaces les tiens par ta réserve." }, { t: "Protect", ok: false, why: "Gagne un tour mais ne fait pas avancer la partie." }] };
+          add(tf, T.n, 3, `Fin de partie : il ne leur reste que ${oppAct.map(SN).join(" + ")} et ils n'ont plus personne derrière. Perish Song gagnait la partie : ils ne peuvent pas échapper au compteur.`, { sure: true, q: qP, alts: [
             `T${T.n} : ${SN(perishUser)} Perish Song${partnerP != null ? ` + ${SN(partnerP)} ${pProt ? "Protect" : "attaque ou Yawn"}` : ""}. Les 4 Pokémon sur le terrain tombent dans 3 tours.`,
             `T${T.n + 1} : switch ${back.length ? `${partnerP != null ? SN(partnerP) : SN(perishUser)} → ${SN(back[0])}` : ""} (son compteur repart à zéro), ${SN(perishUser)} ${uProt ? "Protect" : "attaque"}.`,
             `T${T.n + 2} : on tient (${uProt ? "Protect en alternance, " : ""}attaques sur la cible la plus menaçante). Au bout du T${T.n + 3}, leurs 2 Pokémon tombent ; toi, il te reste au moins ${SN(back[0] || partnerP)}.`] }); }
@@ -3075,7 +3096,7 @@ function rpPreview(A) {
   const w = o => 0.5 + (U.c[o.sp] || 0) / maxU;
   const V = new Map();
   const val = (m, o) => { const k = m.sp + "|" + o.sp; if (V.has(k)) return V.get(k);
-    const bh = bestHit(m, o, cond).best, bt = bestHit(o, m, cond).best, du = duelOf(m, o, cond);
+    const dm = f => ({ ...f, moves: f.moves.filter(rpDmg) }), bh = bestHit(dm(m), o, cond).best, bt = bestHit(dm(o), m, cond).best, du = duelOf(m, o, cond);
     const off = bh ? Math.min(1, bh.pmax / 100) : 0, def = bt ? 1 - Math.min(1, bt.pmax / 100) : 1;
     const v = { v: 0.4 * off + 0.4 * def + (du.res === "win" ? 0.2 : du.res === "lose" ? -0.2 : 0), bh, bt, du }; V.set(k, v); return v; };
   const isTrap = f => f.ability === "Shadow Tag" || f.ability === "Arena Trap", isPer = f => f.moves.includes("Perish Song");
@@ -3088,7 +3109,7 @@ function rpPreview(A) {
     if (S.some(f => f.moves.includes("Fake Out"))) s += 0.02; if (S.some(f => f.ability === "Intimidate")) s += 0.02;
     if (S.filter(f => f.mega).length > 1) s -= 0.2; return s; };
   const oppPairs = combos(theirs, 2);
-  const scoreL = P => { let s = 0, ww = 0; for (const [a, b] of oppPairs) { const wt = w(a) * w(b); let v = 0; for (const x of P) for (const y of [a, b]) v += val(x, y).v; v /= 4;
+  const scoreL = P => { let s = 0, ww = 0; for (const [a, b] of oppPairs) { const wt = A.leadW ? (A.leadW(a.sp, b.sp) || 0.02) : w(a) * w(b); let v = 0; for (const x of P) for (const y of [a, b]) v += val(x, y).v; v /= 4;
       if (perishOn && P.some(isTrap) && P.some(isPer) && ![a, b].some(o => o.types.includes("Ghost"))) v += 0.06;
       s += wt * v; ww += wt; } return s / (ww || 1) + (P.some(f => f.moves.includes("Fake Out")) ? 0.03 : 0); };
   const all = combos(mine, Math.min(4, mine.length)).map(S => { const leads = combos(S, 2).map(P => ({ P, s: scoreL(P) })).sort((a, b) => b.s - a.s); return { S, s: scoreS(S), lead: leads[0] }; }).sort((a, b) => b.s - a.s);
@@ -3112,12 +3133,12 @@ async function rpLoadUrl(u) {
 function renderReplay() {
   const el = $("#v-replay"); if (!el) return;
   if (!el.dataset.init) { el.dataset.init = 1;
-    el.innerHTML = `<div class="card c-purple"><h2>🎬 Analyse de replay</h2>
-      <p class="hint">Colle le texte d'une partie Showdown (bouton « Download » ou copie de la page du replay) ou le lien d'un replay. L'analyse reprend tes sets de « Mes équipes » quand elle les reconnaît, et les sets les plus joués pour l'adversaire. Les dégâts observés sont comparés au calc.</p>
-      <div class="row" style="gap:8px;flex-wrap:wrap"><input id="rp-url" placeholder="Lien replay.pokemonshowdown.com/… (facultatif)" style="flex:1;min-width:260px"><button class="btn ghost" id="rp-load">Charger le lien</button>
-        <select id="rp-saved"><option value="">Replays analysés…</option></select></div>
-      <textarea id="rp-in" rows="8" placeholder="… Turn 1 … Gengar used Sludge Bomb! …" style="width:100%;margin-top:8px;font:12px ui-monospace,monospace"></textarea>
-      <div class="row" style="margin-top:8px;gap:8px"><button class="btn" id="rp-go">Analyser</button><span id="rp-msg" class="mute" style="font-size:12.5px"></span></div></div>
+    el.innerHTML = `<div class="card c-green"><h2>⚡ Préparer la partie <span class="mute" style="font:500 12px Inter;margin-left:8px">team preview</span></h2>
+        <p class="hint">Ajoute ses 6 Pokémon (ou colle la ligne « …'s team: A / B / C… » de Showdown) : quoi amener, quel lead, son lead probable d'après les replays, et le plan de jeu.</p>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f">Mon équipe <select id="rp-prep-team">${TEAMS.map(t => `<option value="${t.id}" ${(curTeam ? curTeam.id === t.id : TEAMS[0] === t) ? "selected" : ""}>${esc(t.name || "sans nom")}</option>`).join("")}</select></label>
+          <input id="rp-prep-add" placeholder="+ Pokémon adverse" style="width:170px"><input id="rp-prep-paste" placeholder="ou colle : Regieleki / Incineroar / …" style="flex:1;min-width:220px"><button class="btn ghost sm" id="rp-prep-clear">Vider</button></div>
+        <div id="rp-prep-chips" style="margin:6px 0"></div><div id="rp-prep-out"></div></div>
+      <div class="card c-yellow"><h2>🎯 Entraînement <span class="mute" style="font:500 12px Inter;margin-left:8px">tes vraies situations</span></h2><div id="rp-drill"></div></div>
       <div class="card c-teal"><h2>Mes parties</h2>
         <p class="hint">Récupère automatiquement tes replays publics Showdown (l'extension Battle History les enregistre si « Always Save Replays » est activé dans ses réglages ⚙), ou importe son fichier « Export Battles » (.json).</p>
         <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f">Pseudo Showdown <input id="rp-user" style="width:170px" value="${esc(localStorage.getItem("vgcagg.myname") || "")}"></label>
@@ -3126,9 +3147,23 @@ function renderReplay() {
           <button class="btn ghost" id="rp-batch" title="Analyse toutes les parties de la liste et fait le bilan">Bilan de toutes les parties</button>
           <span id="rp-gmsg" class="mute" style="font-size:12.5px"></span></div>
         <div id="rp-games" style="margin-top:8px"></div><div id="rp-bilan"></div></div>
+<div class="card c-purple"><h2>🎬 Analyse de replay</h2>
+      <p class="hint">Colle le texte d'une partie Showdown (bouton « Download » ou copie de la page du replay) ou le lien d'un replay. L'analyse reprend tes sets de « Mes équipes » quand elle les reconnaît, et les sets les plus joués pour l'adversaire. Les dégâts observés sont comparés au calc.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><input id="rp-url" placeholder="Lien replay.pokemonshowdown.com/… (facultatif)" style="flex:1;min-width:260px"><button class="btn ghost" id="rp-load">Charger le lien</button>
+        <select id="rp-saved"><option value="">Replays analysés…</option></select></div>
+      <textarea id="rp-in" rows="8" placeholder="… Turn 1 … Gengar used Sludge Bomb! …" style="width:100%;margin-top:8px;font:12px ui-monospace,monospace"></textarea>
+      <div class="row" style="margin-top:8px;gap:8px"><button class="btn" id="rp-go">Analyser</button><span id="rp-msg" class="mute" style="font-size:12.5px"></span></div></div>
       <div id="rp-out"></div>`;
     $("#rp-go").onclick = () => { RP.raw = $("#rp-in").value; RP.me = null; rpRun(); };
     $("#rp-load").onclick = async () => { $("#rp-msg").textContent = "Chargement…"; try { $("#rp-in").value = await rpLoadUrl($("#rp-url").value); $("#rp-msg").textContent = ""; RP.raw = $("#rp-in").value; RP.me = null; rpRun(); } catch (e) { $("#rp-msg").textContent = e.message; } };
+    RP.prep = RP.prep || { team: (curTeam || TEAMS[0] || {}).id, op: [] };
+    const prepChips = () => { $("#rp-prep-chips").innerHTML = RP.prep.op.map(sp => `<span class="pt-thr"><img src="${sprite(sp)}" onerror="this.style.visibility='hidden'">${esc(SPN[sp])}<button data-prm="${sp}">×</button></span>`).join("");
+      $$("[data-prm]").forEach(b => b.onclick = () => { RP.prep.op = RP.prep.op.filter(x => x !== +b.dataset.prm); prepChips(); rpPrepRender(); }); };
+    attachSpeciesPicker($("#rp-prep-add"), v => { const i = findSp(v); if (i != null && !RP.prep.op.includes(i) && RP.prep.op.length < 6) RP.prep.op.push(i); prepChips(); rpPrepRender(); });
+    $("#rp-prep-paste").onchange = e => { const line = e.target.value.replace(/^.*team:\s*/i, ""); line.split(/[\/,\n]/).map(x => rpSp(x.trim())).filter(x => x != null).forEach(i => { if (!RP.prep.op.includes(i) && RP.prep.op.length < 6) RP.prep.op.push(i); }); e.target.value = ""; prepChips(); rpPrepRender(); };
+    $("#rp-prep-team").onchange = e => { RP.prep.team = e.target.value; rpPrepRender(); };
+    $("#rp-prep-clear").onclick = () => { RP.prep.op = []; prepChips(); rpPrepRender(); };
+    prepChips(); rpPrepRender(); drRender();
     $("#rp-fetch").onclick = () => rpFetchGames(true);
     $("#rp-file").onchange = async e => { let n = 0; for (const f of e.target.files) { const txt = await f.text(); n += rpImportExport(txt, f.name); } $("#rp-gmsg").textContent = n ? `${n} partie(s) importée(s).` : "Aucune partie reconnue dans ce fichier : envoie-moi un extrait du fichier pour que j'adapte la lecture."; rpGamesList(); rpHydrate(); e.target.value = ""; };
     $("#rp-batch").onclick = () => rpBatch();
@@ -3136,6 +3171,73 @@ function renderReplay() {
     $("#rp-saved").onchange = e => { const r = RP.list.find(x => x.id === e.target.value); if (r) { $("#rp-in").value = r.raw; RP.raw = r.raw; RP.me = null; rpRun(); } };
   }
   $("#rp-saved").innerHTML = `<option value="">Replays analysés (${RP.list.length})…</option>` + RP.list.map(x => `<option value="${esc(x.id)}">${esc(x.title)} · ${new Date(x.at).toLocaleDateString("fr-FR")}</option>`).join("");
+}
+// ---- son lead probable, d'après les replays Showdown où une équipe proche de la sienne a joué
+function rpOppLeads(op6) {
+  const S = new Set(op6), pairs = new Map(), bring = new Map(); let n = 0;
+  for (let i = 0; i < NT; i++) { const L = leadsOf(i); if (L.length !== 2) continue; const ts = TSP[i]; if (ts.filter(x => S.has(x)).length < 4 || !L.every(x => S.has(x))) continue;
+    n++; const k = pk2(L[0], L[1]); pairs.set(k, (pairs.get(k) || 0) + 1); broughtOf(i).forEach(x => S.has(x) && bring.set(x, (bring.get(x) || 0) + 1)); }
+  if (n < 3) { // repli : chaque Pokémon, à quelle fréquence il ouvre en général
+    const lr = new Map(), seen = new Map(); for (let i = 0; i < NT; i++) { const L = leadsOf(i); if (L.length !== 2) continue; TSP[i].forEach(x => { if (!S.has(x)) return; seen.set(x, (seen.get(x) || 0) + 1); if (L.includes(x)) lr.set(x, (lr.get(x) || 0) + 1); }); }
+    const r = x => (lr.get(x) || 0) / Math.max(1, seen.get(x) || 0); return { n, fallback: true, rate: r, w: (a, b) => r(a) * r(b) + 0.01, top: [] }; }
+  const top = [...pairs].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, c]) => ({ a: Math.floor(k / 4096), b: k % 4096, p: c / n }));
+  return { n, w: (a, b) => (pairs.get(pk2(a, b)) || 0) / n, top, bring: x => (bring.get(x) || 0) / n };
+}
+function rpPrepRender() {
+  const el = $("#rp-prep-out"); if (!el) return; const PR = RP.prep;
+  const team = TEAMS.find(t => t.id === PR.team) || curTeam || TEAMS[0];
+  if (!team) { el.innerHTML = `<div class="mute">Crée d'abord ton équipe dans « Mes équipes ».</div>`; return; }
+  if (PR.op.length < 4) { el.innerHTML = `<div class="mute" style="font-size:12.5px">Ajoute au moins 4 de ses Pokémon (idéalement les 6).</div>`; return; }
+  const my6 = team.mons.filter(m => m && m.sp).map(m => spByKey[m.sp]).filter(x => x != null);
+  const OL = rpOppLeads(PR.op);
+  const A = { me: "p1", op: "p2", my6, op6: PR.op, brought: { me: [], op: [] }, lead: { me: [], op: [] }, F0: (side, sp) => fighter(side === "p1" ? rpSetFor(sp, team) : commonSet(sp)), leadW: OL.fallback ? null : OL.w };
+  const P = rpPreview(A), SN = sp => SPN[sp], cond = { ...CALC, crit: false, weather: "auto", terrain: "auto" };
+  const best = P.all[0], S = best ? best.S : [];
+  const spr2 = (sp, c = "") => `<img class="rp-ico ${c}" src="${sprite(sp)}" title="${esc(SN(sp))}" onerror="this.style.visibility='hidden'">`;
+  // ses menaces sur ton équipe amenée, et ta meilleure réponse
+  const thr = P.theirs.map(o => { const hits = S.map(m => ({ m, d: bestHit({ ...o, moves: o.moves.filter(rpDmg) }, m, cond).best })).filter(x => x.d).sort((a, b) => b.d.pmax - a.d.pmax); const ans = S.map(m => ({ m, ...P.val(m, o) })).sort((a, b) => b.v - a.v)[0];
+    return { o, worst: hits[0], ans, sp: speedOf(o) }; }).sort((a, b) => (b.worst ? b.worst.d.pmax : 0) - (a.worst ? a.worst.d.pmax : 0));
+  const ghosts = P.theirs.filter(o => !P.trappable.includes(o)), pivots = P.theirs.filter(o => o.moves.some(m => RP_ESCAPE.includes(m)));
+  const lead = best ? best.lead.P : [], back = S.filter(f => !lead.includes(f));
+  el.innerHTML = `<div class="grid2">
+    <div><div class="rp-note"><b>Son lead probable</b> ${OL.fallback ? `<span class="mute">(peu de replays avec une équipe proche : estimation par Pokémon)</span>` : `<span class="mute">(${OL.n} replays d'équipes proches)</span>`}</div>
+      ${OL.fallback ? P.theirs.map(o => ({ o, r: OL.rate(o.sp) })).sort((a, b) => b.r - a.r).slice(0, 4).map(x => `<div class="rp-lp">${spr2(x.o.sp)}<b>${esc(SN(x.o.sp))}</b><span>ouvre ${Math.round(100 * x.r)}% du temps</span></div>`).join("")
+        : OL.top.map(x => `<div class="rp-lp">${spr2(x.a)}${spr2(x.b)}<b>${esc(SN(x.a))} + ${esc(SN(x.b))}</b><span>${Math.round(100 * x.p)}%</span></div>`).join("")}
+      <div class="rp-note" style="margin-top:10px"><b>Amène</b></div>
+      ${P.all.slice(0, 2).map((r, i) => `<div class="rp-rec ${i ? "" : "you"}"><b>${i ? "ou" : "✔"}</b>${r.S.map(f => spr2(f.sp, r.lead.P.includes(f) ? "ld" : "")).join("")}<span class="mute" style="font-size:12px">lead <b>${r.lead.P.map(f => SN(f.sp)).join(" + ")}</b> · fond ${r.S.filter(f => !r.lead.P.includes(f)).map(f => SN(f.sp)).join(" + ")}</span><span class="rp-sc">${Math.round(r.s * 100)}</span></div>`).join("")}
+    </div>
+    <div><div class="rp-note"><b>Ses menaces et tes réponses</b> <span class="mute">(avec les 4 conseillés)</span></div>
+      <table class="tbl rp-thr"><tbody>${thr.map(x => `<tr><td>${spr2(x.o.sp)} ${esc(SN(x.o.sp))}<div class="mute" style="font-size:10.5px">${x.sp} Vit.${!P.trappable.includes(x.o) ? " · non piégeable" : ""}</div></td>
+        <td>${x.worst ? `<span class="${x.worst.d.pmax >= 100 ? "bad" : ""}">${esc(x.worst.d.move)} → ${esc(SN(x.worst.m.sp))} ${x.worst.d.pmin.toFixed(0)}–${x.worst.d.pmax.toFixed(0)}%</span>` : "—"}</td>
+        <td>${x.ans && x.ans.bh ? `<span class="${x.ans.v >= 0.5 ? "good" : ""}">${esc(SN(x.ans.m.sp))} : ${esc(x.ans.bh.move)} ${x.ans.bh.pmin.toFixed(0)}–${x.ans.bh.pmax.toFixed(0)}%</span>` : "—"}</td></tr>`).join("")}</tbody></table>
+    </div></div>
+    <div class="rp-plan"><b>Plan de jeu</b>
+      <div>→ Lead <b>${lead.map(f => SN(f.sp)).join(" + ")}</b>${OL.top && OL.top[0] ? ` contre son lead le plus probable (${SN(OL.top[0].a)} + ${SN(OL.top[0].b)})` : ""} ; garde <b>${back.map(f => SN(f.sp)).join(" + ")}</b> derrière.</div>
+      ${thr[0] && thr[0].worst && thr[0].worst.d.pmax >= 70 ? `<div>→ Priorité : gérer <b>${SN(thr[0].o.sp)}</b> (${esc(thr[0].worst.d.move)} jusqu'à ${thr[0].worst.d.pmax.toFixed(0)}% sur ${SN(thr[0].worst.m.sp)})${thr[0].ans && thr[0].ans.bh ? ` avec ${SN(thr[0].ans.m.sp)}` : ""}.</div>` : ""}
+      ${P.perishOn ? `<div>→ Perish : ${P.trappable.length}/${P.theirs.length} de ses Pokémon sont piégeables.${ghosts.length ? ` ${ghosts.map(o => SN(o.sp)).join(", ")} (Spectre) échappe au piège : fais-le tomber avant de lancer Perish.` : ""}${pivots.length ? ` ${pivots.map(o => SN(o.sp) + " (" + o.moves.find(m => RP_ESCAPE.includes(m)) + ")").join(", ")} peut sortir quand même.` : ""} Dès qu'il ne lui reste que 2 Pokémon sur le terrain et rien derrière, Perish Song gagne.</div>` : ""}
+    </div>`;
+}
+// ---- entraînement : tes vraies situations, avec répétition espacée (boîtes de Leitner)
+let DR = { items: [], cur: null, picked: null };
+try { DR.items = JSON.parse(localStorage.getItem("vgcagg.drills.v1") || "[]"); } catch (e) { DR.items = []; }
+const drSave = () => { try { localStorage.setItem("vgcagg.drills.v1", JSON.stringify(DR.items.slice(-300))); } catch (e) {} };
+function drAdd(A, gid) { let n = 0; A.flags.filter(f => f.q && f.q.opts && f.q.opts.some(o => o.ok)).forEach(f => { const id = (gid || "") + "|" + f.t + "|" + f.txt.slice(0, 40);
+  if (DR.items.some(x => x.id === id)) return; DR.items.push({ id, q: f.q, txt: f.txt, alts: f.alts || [], box: 0, due: 0, seen: 0, ok: 0 }); n++; }); if (n) drSave(); return n; }
+function drNext() { const now = Date.now(), due = DR.items.filter(x => (x.due || 0) <= now).sort((a, b) => a.box - b.box || a.seen - b.seen); return due[0] || null; }
+function drRender() {
+  const el = $("#rp-drill"); if (!el) return; const now = Date.now(), dueN = DR.items.filter(x => (x.due || 0) <= now).length, mast = DR.items.filter(x => x.box >= 3).length;
+  if (!DR.items.length) { el.innerHTML = `<div class="mute" style="font-size:12.5px">Analyse une partie (ou fais le bilan) : chaque erreur sûre devient une question ici.</div>`; return; }
+  if (!DR.cur) DR.cur = drNext();
+  const it = DR.cur;
+  const head = `<div class="mute" style="font-size:12px;margin-bottom:6px">${DR.items.length} situation(s) · ${dueN} à revoir · ${mast} maîtrisée(s)</div>`;
+  if (!it) { el.innerHTML = head + `<div class="rp-note">✅ Rien à revoir pour l'instant. Reviens plus tard ou analyse de nouvelles parties.</div>`; return; }
+  const opts = it.q.opts.map((o, i) => ({ ...o, i }));
+  el.innerHTML = head + `<div class="dr-card"><div class="dr-scene">${esc(it.q.scene)}</div><div class="dr-ask">${esc(it.q.ask)}</div>
+    <div class="dr-opts">${opts.map(o => `<button class="dr-opt ${DR.picked == null ? "" : o.ok ? "ok" : DR.picked === o.i ? "ko" : "dim"}" data-dri="${o.i}" ${DR.picked != null ? "disabled" : ""}>${esc(o.t)}${DR.picked != null ? `<small>${esc(o.why || "")}</small>` : ""}</button>`).join("")}</div>
+    ${DR.picked != null ? `<div class="row" style="margin-top:8px;gap:8px"><span class="${it.q.opts[DR.picked].ok ? "good" : "bad"}" style="font-weight:700">${it.q.opts[DR.picked].ok ? "Bien joué !" : "Pas cette fois : la question reviendra bientôt."}</span><button class="btn sm" id="dr-next" style="margin-left:auto">Question suivante</button></div>` : ""}</div>`;
+  $$("[data-dri]").forEach(b => b.onclick = () => { DR.picked = +b.dataset.dri; const good = !!it.q.opts[DR.picked].ok; it.seen++; if (good) { it.ok++; it.box = Math.min(5, it.box + 1); } else it.box = 0;
+    it.due = Date.now() + [10 * 60e3, 864e5, 3 * 864e5, 7 * 864e5, 14 * 864e5, 30 * 864e5][it.box]; drSave(); drRender(); });
+  const nx = $("#dr-next"); if (nx) nx.onclick = () => { DR.cur = null; DR.picked = null; drRender(); };
 }
 // ---- parties : replays publics Showdown (par pseudo) + export de l'extension « Pokémon Showdown Battle History »
 let RPG = { games: [] };
@@ -3233,16 +3335,31 @@ async function rpBatch() {
   const msg = $("#rp-gmsg"), rows = []; const list = RPG.games.slice(0, 40);
   for (let i = 0; i < list.length; i++) { const g = list[i]; msg.textContent = `Analyse ${i + 1}/${list.length}…`;
     try { const log = await rpGameLog(g), R = rpParse(log); if (R.turns.length < 2) continue; const me = rpGuessMe(R), A = rpAnalyze(R, me);
-      const won = R.winner ? R.winner.toLowerCase() === (R.names[me] || "").toLowerCase() : null; g.meName = R.names[me]; if (!g.sum) g.sum = rpSummary(log); g.res = won == null ? null : won ? "W" : "L"; g.nflags = A.flags.filter(f => f.sev >= 2).length;
-      rows.push({ g, won, A }); } catch (e) { console.warn(e); } }
+      const won = R.winner ? R.winner.toLowerCase() === (R.names[me] || "").toLowerCase() : null; g.meName = R.names[me]; if (!g.sum) g.sum = rpSummary(log); g.res = won == null ? null : won ? "W" : "L"; g.nflags = A.flags.filter(f => f.sev >= 2 && f.sure).length;
+      drAdd(A, g.id); rows.push({ g, won, A }); } catch (e) { console.warn(e); } }
+  drRender();
   rpGamesSave(); rpGamesList(); msg.textContent = `${rows.length} partie(s) analysée(s).`;
   const agg = (keyf) => { const m = new Map(); rows.forEach(r => [].concat(keyf(r)).forEach(k => { if (k == null) return; const x = m.get(k) || { k, n: 0, w: 0 }; x.n++; if (r.won) x.w++; m.set(k, x); })); return [...m.values()].sort((a, b) => b.n - a.n); };
   const SN = sp => SPN[sp] || "?", wr = x => `${Math.round(100 * x.w / x.n)}% <small class="mute">(${x.w}/${x.n})</small>`;
   const leads = agg(r => r.A.lead.me.length === 2 ? r.A.lead.me.map(SN).sort().join(" + ") : null), vs = agg(r => r.A.brought.op.map(SN)), mine = agg(r => r.A.brought.me.map(SN));
-  const kinds = new Map(); rows.forEach(r => r.A.flags.filter(f => f.sev >= 1).forEach(f => { const k = /^Switch sur/.test(f.txt) ? "Switch qui fait mal" : /est resté face/.test(f.txt) ? "Resté et mis K.O." : /Fin de partie/.test(f.txt) ? "Perish gagnant oublié" : /Fenêtre Perish/.test(f.txt) ? "Fenêtre Perish" : /ne mettait K\.O\./.test(f.txt) ? "K.O. raté" : /dégâts attendus/.test(f.txt) ? "Attaque peu rentable" : /Protect deux tours/.test(f.txt) ? "Double Protect" : "Autre"; kinds.set(k, (kinds.get(k) || 0) + 1); }));
+  const kinds = new Map(); rows.forEach(r => r.A.flags.filter(f => f.sev >= 1 && f.sure).forEach(f => { const k = /^Switch sur/.test(f.txt) ? "Switch qui fait mal" : /est resté face/.test(f.txt) ? "Resté et mis K.O." : /Fin de partie/.test(f.txt) ? "Perish gagnant oublié" : /Fenêtre Perish/.test(f.txt) ? "Fenêtre Perish" : /ne mettait K\.O\./.test(f.txt) ? "K.O. raté" : /dégâts attendus/.test(f.txt) ? "Attaque peu rentable" : /Protect deux tours/.test(f.txt) ? "Double Protect" : "Autre"; kinds.set(k, (kinds.get(k) || 0) + 1); }));
   const tbl = (title, arr, n = 8) => `<div><b>${title}</b><table class="tbl" style="margin-top:4px"><tbody>${arr.slice(0, n).map(x => `<tr><td>${esc(x.k)}</td><td class="num">${wr(x)}</td></tr>`).join("")}</tbody></table></div>`;
   const won = rows.filter(r => r.won).length;
+  // points à travailler
+  const pairsVs = agg(r => { const b = r.A.brought.op.map(SN).sort(), out = []; for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) out.push(b[i] + " + " + b[j]); return out; }).filter(x => x.n >= 2);
+  const todo = [], topK = [...kinds].sort((a, b) => b[1] - a[1])[0];
+  if (topK) todo.push(`Erreur la plus fréquente : <b>${esc(topK[0])}</b> (${(topK[1] / rows.length).toFixed(1)} par partie). Fais l'Entraînement : ces situations y sont.`);
+  const badVs = vs.filter(x => x.n >= 2).sort((a, b) => a.w / a.n - b.w / b.n)[0]; if (badVs && badVs.w / badVs.n < 0.5) todo.push(`Tu perds souvent contre <b>${esc(badVs.k)}</b> (${wr(badVs)}) : ajoute-le comme menace manuelle dans Partenaire idéal ou prépare un plan avec « Préparer la partie ».`);
+  const badPair = pairsVs.sort((a, b) => a.w / a.n - b.w / b.n)[0]; if (badPair && badPair.w / badPair.n < 0.4) todo.push(`Le duo <b>${esc(badPair.k)}</b> te pose problème (${wr(badPair)}).`);
+  const goodL = leads.filter(x => x.n >= 2).sort((a, b) => b.w / b.n - a.w / a.n), bl = goodL[0], wl = goodL[goodL.length - 1];
+  if (bl && wl && bl !== wl && bl.w / bl.n - wl.w / wl.n >= 0.25) todo.push(`Ton lead <b>${esc(bl.k)}</b> marche mieux (${wr(bl)}) que <b>${esc(wl.k)}</b> (${wr(wl)}).`);
+  // par semaine
+  const wk = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.getTime(); };
+  const weeks = new Map(); rows.forEach(r => { if (!r.g.at) return; const k = wk(r.g.at), x = weeks.get(k) || { k, n: 0, w: 0, e: 0 }; x.n++; if (r.won) x.w++; x.e += r.A.flags.filter(f => f.sure && f.sev >= 2).length; weeks.set(k, x); });
+  const wl2 = [...weeks.values()].sort((a, b) => a.k - b.k).slice(-8);
   $("#rp-bilan").innerHTML = rows.length ? `<div class="rp-note" style="margin-top:10px"><b>Bilan sur ${rows.length} partie(s) : ${won} victoire(s), ${Math.round(100 * won / rows.length)}%</b></div>
+    ${todo.length ? `<div class="rp-plan"><b>À travailler en priorité</b>${todo.slice(0, 3).map(t => `<div>→ ${t}</div>`).join("")}</div>` : ""}
+    ${wl2.length > 1 ? `<div class="rp-weeks">${wl2.map(x => `<div class="rp-wk"><span class="mute">sem. du ${new Date(x.k).toLocaleDateString("fr-FR", { day: "2-digit", month: "short" })}</span><b class="${x.w / x.n >= 0.5 ? "good" : "bad"}">${Math.round(100 * x.w / x.n)}%</b><small>${x.n} parties · ${(x.e / x.n).toFixed(1)} erreur/partie</small></div>`).join("")}</div>` : ""}
     <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">${tbl("Ton lead", leads)}${tbl("Tes Pokémon amenés", mine)}${tbl("Contre (ses Pokémon amenés)", vs.filter(x => x.n >= 1).sort((a, b) => a.w / a.n - b.w / b.n || b.n - a.n), 10)}
       <div><b>Erreurs les plus fréquentes</b><table class="tbl" style="margin-top:4px"><tbody>${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="num">${n}</td></tr>`).join("") || `<tr><td class="mute">aucune</td></tr>`}</tbody></table></div></div>` : "";
 }
@@ -3253,7 +3370,7 @@ function rpRun() {
   if (R.turns.length < 2) { msg.textContent = "Aucun tour trouvé : vérifie que tu as collé tout le texte de la partie."; return; }
   const me = RP.me || rpGuessMe(R); RP.me = me;
   let A; try { A = rpAnalyze(R, me); } catch (e) { console.error(e); msg.textContent = "Erreur pendant l'analyse : " + e.message; return; }
-  msg.textContent = ""; rpSave(R); renderReplay(); RP.res = { R, A };
+  msg.textContent = ""; rpSave(R); renderReplay(); RP.res = { R, A }; const nq = drAdd(A, RP.gid || R.names.p1 + R.names.p2 + R.turns.length); if (nq) drRender();
   const P = rpPreview(A), op = A.op, SN = sp => sp == null ? "?" : SPN[sp];
   const myName = R.names[me], opName = R.names[op], won = R.winner && R.winner === myName, rt = R.rating[myName];
   // --- en-tête + équipes
@@ -3261,7 +3378,11 @@ function rpRun() {
     return `<div class="rp-team">${six.map(sp => { const s = A.stat[side + ":" + sp]; const f = A.F0(side, sp);
       return `<div class="rp-mon ${br.includes(sp) ? "" : "off"}">${rpSpr(sp)}<b>${esc(SN(sp))}</b>${ld.includes(sp) ? `<span class="pt-ic g">lead</span>` : br.includes(sp) ? `<span class="pt-ic">amené</span>` : `<span class="mute" style="font-size:10.5px">pas amené</span>`}
         ${f ? itemTag(A.setOf(side, sp).item) : ""}${s ? `<small>⚔ ${s.dealt.toFixed(0)}% · 🛡 ${s.taken.toFixed(0)}%${s.ko ? ` · ${s.ko} K.O.` : ""}</small>` : ""}</div>`; }).join("")}</div>`; };
-  const sevList = A.flags.filter(f => f.sev >= 1).sort((a, b) => b.sev - a.sev || a.t - b.t);
+  const sevList = A.flags.filter(f => f.sev >= 1 && f.sure).sort((a, b) => b.sev - a.sev || a.t - b.t), maybeList = A.flags.filter(f => f.sev >= 1 && !f.sure).sort((a, b) => b.sev - a.sev || a.t - b.t);
+  // l'essentiel : les tours qui ont fait basculer la partie (écart de PV + K.O.)
+  const swing = A.turns.map(t => { let v = 0; t.ev.forEach(e => { if (e.k === "move") e.hits.forEach(h => { v += (h.side === op ? 1 : -1) * Math.min(h.pct, 100); }); if (e.k === "faint") v += (e.side === op ? 1 : -1) * 60; }); return { t, v }; });
+  const worst = swing.filter(x => x.v < -40).sort((a, b) => a.v - b.v).slice(0, 2).sort((a, b) => a.t.n - b.t.n), bestT = swing.filter(x => x.v > 40).sort((a, b) => b.v - a.v)[0];
+  const turnSum = t => t.ev.filter(e => e.k === "move" && e.hits.length || e.k === "faint").map(e => e.k === "faint" ? `${SN(e.sp)} K.O.` : `${SN(e.sp)} ${e.move} ${e.hits.map(h => "−" + Math.round(h.pct) + "% " + SN(h.sp)).join(", ")}`).join(" · ");
   const bestS = P.all[0], youS = P.actual;
   const listS = (S, lead) => `${S.map(f => rpSpr(f.sp, lead && lead.includes(f) ? "ld" : "")).join("")}`;
   const why = S => P.theirs.map(o => { const b = S.map(m => ({ m, ...P.val(m, o) })).sort((x, y) => y.v - x.v)[0]; return `<span class="rp-why" title="${esc(`${SN(b.m.sp)} vs ${SN(o.sp)} : ${b.bh ? `${b.bh.move} ${b.bh.pmin.toFixed(0)}–${b.bh.pmax.toFixed(0)}%` : "rien"} / subit ${b.bt ? `${b.bt.move} ${b.bt.pmin.toFixed(0)}–${b.bt.pmax.toFixed(0)}%` : "rien"} · ${b.du.why}`)}">${rpSpr(o.sp, "xs")}→${rpSpr(b.m.sp, "xs")}<i class="${b.v >= 0.5 ? "good" : b.v < 0.25 ? "bad" : ""}">${b.v >= 0.5 ? "géré" : b.v < 0.25 ? "mal géré" : "moyen"}</i></span>`; }).join("");
@@ -3295,6 +3416,12 @@ function rpRun() {
       <span class="mute" style="font:500 12.5px Inter;margin-left:auto">${R.turns.length - 1} tours${rt ? ` · Elo ${rt[0]} → ${rt[1]}` : ""} · tu es <select id="rp-me"><option value="p1" ${me === "p1" ? "selected" : ""}>${esc(R.names.p1)}</option><option value="p2" ${me === "p2" ? "selected" : ""}>${esc(R.names.p2)}</option></select></span></h2>
       <div class="mute" style="font-size:12px;margin-bottom:4px">${A.myTeam ? `Tes sets : équipe « ${esc(A.myTeam.name || "sans nom")} » (Mes équipes), set le plus joué pour les autres.` : "Aucune de tes équipes enregistrées ne correspond : sets les plus joués utilisés."} Style : ${isPerish() ? "Perish" : isTank() ? "Tanky" : "standard"}${perishNote(P)}</div>
       <div class="rp-side"><span class="rp-lbl rp-me">Toi</span>${teamRow(me)}</div><div class="rp-side"><span class="rp-lbl rp-op">Lui</span>${teamRow(op)}</div></div>
+    <div class="card c-green"><h2>L'essentiel</h2>
+      ${worst.length ? worst.map(x => { const f = x.t.flags.filter(ff => ff.sure && ff.sev >= 1).sort((a, b) => b.sev - a.sev)[0];
+        return `<div class="rp-key bad"><b class="link" data-rpt="${x.t.n}">Tour ${x.t.n} : la partie t'échappe</b><div class="mute" style="font-size:12px">${esc(turnSum(x.t))}</div>${f ? `<div>${RP_SEV[f.sev]} ${esc(f.txt)}</div>${rpAlts(f)}` : `<div class="mute" style="font-size:12px">Rien de sûr à te reprocher ici : regarde le tour d'avant (placement, Protect, switch).</div>`}</div>`; }).join("") : `<div class="mute">Pas de gros tournant contre toi.</div>`}
+      ${bestT ? `<div class="rp-key good"><b class="link" data-rpt="${bestT.t.n}">Tour ${bestT.t.n} : ton meilleur tour</b><div class="mute" style="font-size:12px">${esc(turnSum(bestT.t))}</div></div>` : ""}
+      ${A.flags.some(f => f.q) ? `<div class="mute" style="font-size:12px;margin-top:6px">🎯 Les situations à retravailler ont été ajoutées à l'Entraînement (en haut de la page).</div>` : ""}
+    </div>
     <div class="grid2">
       <div class="card c-yellow"><h2>Aperçu d'équipe : quoi amener ?</h2>
         <p class="hint">Les 4 qui gèrent le mieux ses 6 Pokémon (calcs dans les deux sens, qui joue en premier, usage de chaque Pokémon)${P.perishOn ? ", avec un bonus pour Shadow Tag + Perish Song face aux non-Spectres" : ""}. Survole une flèche pour le détail.</p>
@@ -3303,9 +3430,10 @@ function rpRun() {
         ${P.opLead.length === 2 ? `<div class="rp-note">Son lead : <b>${P.opLead.map(f => SN(f.sp)).join(" + ")}</b>. Ton lead ${P.actualLead.map(f => SN(f.sp)).join(" + ")} : <b>${P.actualLeadS != null ? (P.actualLeadS * 100).toFixed(0) : "?"}</b>.
           ${P.bestVsLead ? ` En connaissant son lead, le meilleur duo parmi tes 4 amenés était <b>${P.bestVsLead.P.map(f => SN(f.sp)).join(" + ")}</b> (${(P.bestVsLead.s * 100).toFixed(0)}).` : ""}</div>` : ""}
       </div>
-      <div class="card c-red"><h2>Erreurs possibles <span class="mute" style="font:500 12px Inter;margin-left:6px">${sevList.length}</span></h2>
-        <p class="hint">Repérées automatiquement à partir des calcs et de ce qui s'est passé. Ce sont des pistes : la lecture du moment (prédiction, timer…) peut justifier un choix.</p>
-        ${sevList.length ? sevList.map(f => `<div class="rp-flag s${f.sev} link" data-rpt="${f.t}">${RP_SEV[f.sev]} <b>T${f.t}</b> ${esc(f.txt)}${rpAlts(f)}</div>`).join("") : `<div class="mute">Rien de flagrant.</div>`}
+      <div class="card c-red"><h2>Erreurs <span class="mute" style="font:500 12px Inter;margin-left:6px">${sevList.length}</span></h2>
+        <p class="hint">Seulement ce qui est sûr d'après la partie (K.O. en entrant, resté sans Protect, immunité, Perish gagnant oublié…). Une lecture ou une prédiction peut parfois justifier un choix.</p>
+        ${sevList.length ? sevList.map(f => `<div class="rp-flag s${f.sev} link" data-rpt="${f.t}">${RP_SEV[f.sev]} <b>T${f.t}</b> ${esc(f.txt)}${rpAlts(f)}</div>`).join("") : `<div class="mute">Rien de sûr à te reprocher.</div>`}
+        ${maybeList.length ? `<details style="margin-top:8px"><summary><b>Pistes à vérifier</b> (${maybeList.length}) <span class="mute" style="font-size:11.5px">basées sur les calcs et des PV estimés</span></summary>${maybeList.map(f => `<div class="rp-flag s${f.sev} link" data-rpt="${f.t}">${RP_SEV[f.sev]} <b>T${f.t}</b> ${esc(f.txt)}${rpAlts(f)}</div>`).join("")}</details>` : ""}
         ${A.goods.length ? `<details style="margin-top:8px"><summary><b>Ce qui a bien marché</b> (${A.goods.length})</summary>${A.goods.map(g => `<div class="rp-flag good link" data-rpt="${g.t}">✅ <b>T${g.t}</b> ${esc(g.txt)}</div>`).join("")}</details>` : ""}
       </div></div>
     <div class="card c-teal"><h2>Pour ton équipe</h2>
